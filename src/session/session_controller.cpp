@@ -168,7 +168,7 @@ class SessionWorker final : public QObject
         if (bytes > 0 && bytes < 4800)
             push(QByteArray(4800 - bytes, '\0'));
         if (!stopped_)
-            realtime_->commit();
+            realtime_->commit(stopping_);
     }
     void finishStop()
     {

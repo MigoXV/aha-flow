@@ -253,6 +253,42 @@ class RealtimeTest final : public QObject
         QVERIFY(!client.hasPending());
         client.stop();
     }
+    void automaticSpeechFollowedBySilence()
+    {
+        QWebSocketServer server("test", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QWebSocketServer::newConnection, &server, [&] {
+            auto *peer = server.nextPendingConnection();
+            connect(peer, &QWebSocket::textMessageReceived, peer, [peer](const QString &text) {
+                const auto event = QJsonDocument::fromJson(text.toUtf8()).object();
+                if (event["type"] == "session.update") {
+                    send(peer, {{"type", "session.updated"}, {"session", event["session"]}});
+                    send(peer, {{"type", "input_audio_buffer.committed"}, {"item_id", "1"}});
+                    send(peer, {{"type", "conversation.item.input_audio_transcription.completed"},
+                                {"item_id", "1"}, {"transcript", "一"}});
+                } else if (event["type"] == "input_audio_buffer.commit") {
+                    send(peer, {{"type", "error"},
+                                {"error", QJsonObject{{"event_id", event["event_id"]},
+                                                      {"code", "input_audio_buffer_commit_no_speech"}}}});
+                }
+            });
+            send(peer, {{"type", "session.created"}});
+        });
+        aha::EngineConfig config;
+        config.baseUrl = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        for (bool finishing : {true, false}) {
+            aha::RealtimeClient client;
+            QSignalSpy events(&client, &aha::RealtimeClient::protocolEvent), errors(&client, &aha::RealtimeClient::failed);
+            client.start(config);
+            QTRY_COMPARE(events.count(), 4);
+            client.sendPcm(QByteArray(4800, '\0'));
+            QVERIFY(client.commit(finishing));
+            QTRY_COMPARE(events.count(), 5);
+            QCOMPARE(errors.count(), finishing ? 0 : 1);
+            if (finishing)
+                QVERIFY(!client.hasPending());
+        }
+    }
     void rejectedParameterCanBeRemoved()
     {
         QWebSocketServer server("test", QWebSocketServer::NonSecureMode);
