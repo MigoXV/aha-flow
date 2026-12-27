@@ -1,5 +1,6 @@
 #include "ui/settings_window.h"
 #include "ui/theme.h"
+#include "network/realtime_client.h"
 #include "ui/widgets.h"
 
 #include <QButtonGroup>
@@ -126,6 +127,13 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
     buildEngine(settings);
     buildRecognition(settings.engine);
     buildPreferences(settings);
+    connect(this, &SettingsWindow::realtimeChanged, this, &SettingsWindow::resetVerification);
+    connect(controls_.models, &QComboBox::currentTextChanged, this, &SettingsWindow::resetVerification);
+    connect(controls_.address, &QComboBox::editTextChanged, this, &SettingsWindow::resetVerification);
+    for (auto *line : {controls_.language, controls_.apiKey})
+        connect(line, &QLineEdit::textChanged, this, &SettingsWindow::resetVerification);
+    for (auto *toggle : {controls_.enableAha, controls_.allowUntrusted})
+        connect(toggle, &QCheckBox::toggled, this, &SettingsWindow::resetVerification);
     updateSoftPrompt();
     applyTheme(settings.theme);
     pages_->setCurrentIndex(qBound(0, settings.settingsPage, pages_->count() - 1));
@@ -188,7 +196,21 @@ void SettingsWindow::buildShell()
     pagePicker_->setFixedHeight(40);
     pagePicker_->addItems(titles);
     heading->addWidget(pagePicker_, 1);
+    verify_ = action("验证配置", "verifyConfig");
+    verify_->setToolTip("仅检查会话配置，不采集音频，不影响当前识别。");
+    heading->addWidget(verify_);
+    connect(verify_, &QPushButton::clicked, this, [this] {
+        if (probe_)
+            resetVerification();
+        else
+            emit verifyRequested();
+    });
     main->addWidget(header_);
+    verification_ = label({}, this, true);
+    verification_->setObjectName("verificationResult");
+    verification_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    verification_->hide();
+    main->addWidget(verification_);
     pages_ = new QStackedWidget;
     pages_->setObjectName("settingsPages");
     pages_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
@@ -480,6 +502,7 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
     softName_->setMaximumWidth(360);
     prompts->addWidget(softName_);
     softHelp_ = label({}, this, true);
+    softHelp_->setObjectName("softPromptHelp");
     prompts->addWidget(softHelp_);
     connect(softToggle_, &QCheckBox::toggled, this, [this, key](bool enabled) {
         auto entry = realtimeDraft_.value(key).toObject();
@@ -685,6 +708,76 @@ void SettingsWindow::setSessionConfiguration(const QJsonObject &requested, const
     effective_ = effective;
 }
 
+void SettingsWindow::setVerificationMessage(const QString &message)
+{
+    verification_->setText(message);
+    verification_->setVisible(!message.isEmpty() && pages_->currentIndex() <= Audio);
+}
+
+void SettingsWindow::resetVerification()
+{
+    if (probe_) {
+        probe_->disconnect(this);
+        probe_->stop();
+        probe_->deleteLater();
+        probe_ = nullptr;
+    }
+    checkRequest_ = {};
+    checkResponse_ = {};
+    checkError_.clear();
+    verify_->setText("验证配置");
+    setVerificationMessage({});
+    updateSoftPrompt();
+}
+
+void SettingsWindow::verify(const EngineConfig &config)
+{
+    resetVerification();
+    verify_->setText("取消验证");
+    setVerificationMessage("正在验证配置，不会采集音频。");
+    probe_ = new RealtimeClient(this);
+    connect(probe_, &RealtimeClient::ready, this, [this] { finishVerification({}); });
+    connect(probe_, &RealtimeClient::failed, this, &SettingsWindow::finishVerification);
+    probe_->start(config);
+}
+
+void SettingsWindow::finishVerification(const QString &error)
+{
+    const auto request = probe_->requestedConfiguration();
+    const auto response = probe_->effectiveConfiguration();
+    resetVerification();
+    checkRequest_ = request;
+    checkResponse_ = response;
+    checkError_ = error;
+    if (!error.isEmpty()) {
+        if (error.contains("session.audio.input.transcription.soft_prompt") || error.contains("软提示词")) {
+            const QString hint =
+                error.contains("No soft prompt file")   ? "引擎未加载软提示词文件，请关闭此项或联系引擎管理员。"
+                : error.contains("Unknown soft prompt") ? "引擎未找到这个软提示词。请检查名称或关闭此项。"
+                : error.contains("软提示词")            ? error
+                                                        : "引擎拒绝了软提示词，请检查名称和 AHA 支持情况。";
+            setVerificationMessage("验证失败 · " + hint);
+            softHelp_->setText(hint);
+            softName_->setAccessibleDescription(hint);
+        } else {
+            const QString detail = error.section('\n', -1).left(80);
+            setVerificationMessage("验证失败 · " + detail + "  请查看会话配置了解详情。");
+        }
+        return;
+    }
+    const auto prompt = [](const QJsonObject &session) {
+        return session["audio"].toObject()["input"].toObject()["transcription"].toObject().value("soft_prompt");
+    };
+    const auto requested = prompt(request["session"].toObject());
+    if (requested.isUndefined()) {
+        setVerificationMessage("服务端已接受配置。");
+    } else if (prompt(response) == requested && !requested.toString().contains("[redacted]")) {
+        setVerificationMessage(QString("服务端已接受配置，已回显软提示词 %1。").arg(requested.toString().left(48)));
+    } else {
+        setVerificationMessage("服务端已接受配置，未回显相同的软提示词，无法确认是否启用。");
+    }
+}
+
 void SettingsWindow::showConfiguration()
 {
     auto *dialog = new QDialog(this);
@@ -698,14 +791,20 @@ void SettingsWindow::showConfiguration()
     const auto describe = [](const QJsonObject &obj) {
         return obj.isEmpty() ? QStringLiteral("暂无数据") : QString::fromUtf8(QJsonDocument(obj).toJson());
     };
-    text->setPlainText(
-        QString("最近一次识别请求\n%1\n服务端有效配置\n%2").arg(describe(requested_), describe(effective_)));
+    text->setObjectName("sessionDetails");
+    QString details;
+    if (!checkRequest_.isEmpty())
+        details = QString("本次验证请求\n%1\n验证回显\n%2\n%3\n\n")
+                      .arg(describe(checkRequest_), describe(checkResponse_), checkError_);
+    details += QString("最近一次识别请求\n%1\n服务端有效配置\n%2").arg(describe(requested_), describe(effective_));
+    text->setPlainText(details);
     layout->addWidget(text);
-    dialog->show();
+    dialog->open();
 }
 
 void SettingsWindow::setRuntimeEngine(const QString &address)
 {
+    resetVerification();
     runtimeAddress_ = address;
     updateSoftPrompt();
 }
@@ -747,6 +846,9 @@ void SettingsWindow::updateLayout()
 {
     const bool compact = width() < 880;
     const int margin = compact ? 16 : 40;
+    verify_->setVisible(pages_->currentIndex() <= Audio);
+    verification_->setContentsMargins(margin, 8, margin, 8);
+    verification_->setVisible(!verification_->text().isEmpty() && pages_->currentIndex() <= Audio);
     sidebar_->setVisible(!compact);
     pagePicker_->setVisible(compact);
     title_->setVisible(!compact);
@@ -799,6 +901,8 @@ void SettingsWindow::showEvent(QShowEvent *event)
 void SettingsWindow::hideEvent(QHideEvent *event)
 {
     QDialog::hideEvent(event);
+    if (probe_)
+        resetVerification();
     emit windowHidden(normalGeometry().isValid() ? normalGeometry().size() : size(), pages_->currentIndex());
 }
 

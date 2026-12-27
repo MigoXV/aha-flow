@@ -172,6 +172,7 @@ QString themeStyleSheet(bool dark)
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
         QDialog#settingsDialog { background: @bg; }
         QScrollArea#rail { background: @rail; border-right: 1px solid @border; }
+        QLabel#verificationResult { background: @subtle; color: @text; }
         QWidget#settingsFooter { border-top: 1px solid @border; }
         QDialog#settingsDialog QPushButton { border-radius: 8px; padding: 0 16px; }
         QDialog#settingsDialog QComboBox, QDialog#settingsDialog QLineEdit,

@@ -15,6 +15,7 @@ class QVBoxLayout;
 
 namespace aha
 {
+class RealtimeClient;
 struct SettingsControls {
     QComboBox *address, *models;
     QLineEdit *language, *apiKey, *correctionUrl, *cacheDirectory;
@@ -35,6 +36,8 @@ class SettingsWindow final : public QDialog
     }
     void applyTheme(const QString &name);
     void fitToContents();
+    void verify(const EngineConfig &config);
+    void resetVerification();
     void setRuntimeEngine(const QString &address);
     void showSaveStatus(QSettings::Status status);
     void setSessionConfiguration(const QJsonObject &requested, const QJsonObject &effective);
@@ -44,6 +47,7 @@ class SettingsWindow final : public QDialog
     void alwaysOnTopChanged(bool enabled);
     void retrySave();
     void refreshModels();
+    void verifyRequested();
     void windowHidden(QSize size, int page);
 
   protected:
@@ -62,6 +66,13 @@ class SettingsWindow final : public QDialog
     void watchScreen(QScreen *screen);
     void updateLayout();
     void showConfiguration();
+    void setVerificationMessage(const QString &message);
+    void finishVerification(const QString &error);
+    RealtimeClient *probe_ = nullptr;
+    QPushButton *verify_;
+    QLabel *verification_;
+    QJsonObject checkRequest_, checkResponse_;
+    QString checkError_;
     QJsonObject realtimeDraft_, requested_, effective_;
     SettingsControls controls_{};
     QStackedWidget *pages_;

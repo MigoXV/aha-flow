@@ -58,6 +58,7 @@ class MainWindow final : public QWidget
     void changeEvent(QEvent *event) override;
 
   private:
+    EngineConfig effectiveEngine() const;
     void saveSettings();
     void updateTrayState();
     void toggleTrayWindow();

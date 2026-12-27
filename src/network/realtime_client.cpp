@@ -224,9 +224,6 @@ void RealtimeClient::fail(const QString &message)
     if (stopping_)
         return;
     stop();
-    QString safe = message;
-    if (!config_.apiKey.isEmpty())
-        safe.replace(config_.apiKey, "[redacted]");
-    emit failed(safe);
+    emit failed(redactConfiguration(message, config_.apiKey.trimmed()).toString());
 }
 } // namespace aha

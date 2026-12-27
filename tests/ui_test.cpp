@@ -41,6 +41,8 @@
 #include <QSet>
 #include <QEventLoop>
 #include <QWindow>
+#include <QWebSocketServer>
+#include <QWebSocket>
 
 class UiTest final : public QObject
 {
@@ -549,6 +551,125 @@ class UiTest final : public QObject
         scroll->setValue(44);
         window.settingsWindow()->findChild<QPushButton *>("themeVallum")->click();
         QCOMPARE(scroll->value(), 44);
+    }
+    void verifyConfigurationWithoutAudio()
+    {
+        QWebSocketServer server("probe", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0;
+        bool skipReply = false, echo = true, hasAudio = false;
+        connect(&server, &QWebSocketServer::newConnection, &server, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QWebSocket::textMessageReceived, socket, [&, socket](const QString &message) {
+                const auto event = QJsonDocument::fromJson(message.toUtf8()).object();
+                if (event["type"] != "session.update") {
+                    hasAudio = true;
+                    return;
+                }
+                ++requests;
+                if (skipReply)
+                    return;
+                auto session = event["session"].toObject();
+                const auto name =
+                    session["audio"].toObject()["input"].toObject()["transcription"].toObject().value("soft_prompt");
+                QJsonObject response;
+                if (name == "missing")
+                    response = {{"type", "error"},
+                                {"error", QJsonObject{{"param", "session.audio.input.transcription.soft_prompt"},
+                                                      {"message", "Unknown soft prompt, secret-key sk-leaked"}}}};
+                else {
+                    if (!echo)
+                        session.remove("audio");
+                    session.insert("client_secret", "secret-key");
+                    response = {{"type", "session.updated"}, {"session", session}};
+                }
+                socket->sendTextMessage(QString::fromUtf8(QJsonDocument(response).toJson()));
+            });
+            socket->sendTextMessage(R"({"type":"session.created"})");
+        });
+        aha::AppSettings settings;
+        settings.engine.baseUrl = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        settings.engine.apiKey = "secret-key";
+        settings.settingsPage = 2;
+        aha::MainWindow window(settings, false);
+        auto *dialog = window.settingsWindow();
+        dialog->show();
+        auto *button = dialog->findChild<QPushButton *>("verifyConfig");
+        auto *result = dialog->findChild<QLabel *>("verificationResult");
+        auto *help = dialog->findChild<QLabel *>("softPromptHelp");
+        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        dialog->findChild<QCheckBox *>("transcription/soft_prompt/send")->click();
+        dialog->setSessionConfiguration({{"request", "keep-active"}}, {});
+        button->click();
+        QTRY_VERIFY(result->text().contains("已回显软提示词 names"));
+        name->setEditText("missing");
+        QVERIFY(!result->isVisible());
+        button->click();
+        QTRY_VERIFY(result->text().contains("验证失败"));
+        QVERIFY(help->text().contains("未找到"));
+        dialog->findChild<QPushButton *>("inspectSession")->click();
+        auto *details = dialog->findChild<QPlainTextEdit *>("sessionDetails");
+        QVERIFY(details->toPlainText().contains("keep-active"));
+        QVERIFY(details->toPlainText().contains("Unknown soft prompt"));
+        QVERIFY(!details->toPlainText().contains("secret-key"));
+        QVERIFY(!details->toPlainText().contains("sk-leaked"));
+        details->window()->close();
+        name->setEditText("names");
+        echo = false;
+        button->click();
+        QTRY_VERIFY(result->text().contains("无法确认"));
+        skipReply = true;
+        button->click();
+        QTRY_COMPARE(requests, 4);
+        button->click();
+        QVERIFY(!result->isVisible());
+        button->click();
+        QTRY_COMPARE(requests, 5);
+        name->setEditText("bad name");
+        QVERIFY(!result->isVisible());
+        button->click();
+        QTRY_VERIFY(result->text().contains("不能包含"));
+        QCOMPARE(requests, 5);
+        QVERIFY(!hasAudio);
+        QVERIFY(!window.session()->active());
+    }
+    void liveAhaSoftPrompt()
+    {
+        const auto address = qEnvironmentVariable("AHA_FLOW_LIVE_AHA");
+        if (address.isEmpty())
+            QSKIP("Set AHA_FLOW_LIVE_AHA to a Qwen3-ASR service with the names soft prompt.");
+        aha::AppSettings settings;
+        settings.engine.baseUrl = address;
+        settings.engine.model = "qwen3-asr";
+        settings.settingsPage = 2;
+        aha::MainWindow window(settings, false);
+        auto *dialog = window.settingsWindow();
+        dialog->resize(1040, 720);
+        dialog->show();
+        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *toggle = dialog->findChild<QCheckBox *>("transcription/soft_prompt/send");
+        auto *button = dialog->findChild<QPushButton *>("verifyConfig");
+        auto *result = dialog->findChild<QLabel *>("verificationResult");
+        const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
+        auto verify = [&](const QString &expected, const QString &state) {
+            QTest::mouseClick(button, Qt::LeftButton);
+            QTRY_COMPARE_WITH_TIMEOUT(button->text(), QStringLiteral("验证配置"), 12000);
+            QVERIFY2(result->text().contains(expected), qPrintable(result->text()));
+            QVERIFY(!window.session()->active());
+            if (!captures.isEmpty()) {
+                QDir().mkpath(captures);
+                dialog->grab().save(QDir(captures).filePath(state + ".png"));
+            }
+        };
+        toggle->click();
+        verify("已回显软提示词 names", "names");
+        name->setEditText("unknown");
+        verify("未找到", "unknown");
+        name->setEditText("names");
+        verify("已回显软提示词 names", "retry");
+        toggle->click();
+        verify("服务端已接受配置。", "disabled");
     }
     void independentSettingsAndSoftPrompt()
     {

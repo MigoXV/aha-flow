@@ -270,6 +270,8 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     });
     connect(settingsWindow_.get(), &SettingsWindow::retrySave, this, &MainWindow::saveSettings);
     connect(settingsWindow_.get(), &SettingsWindow::refreshModels, this, &MainWindow::refreshModels);
+    connect(settingsWindow_.get(), &SettingsWindow::verifyRequested, this,
+            [this] { settingsWindow_->verify(effectiveEngine()); });
     const auto &widgets = settingsWindow_->controls();
     address_ = widgets.address;
     models_ = widgets.models;
@@ -403,13 +405,12 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     });
     connect(close, &QToolButton::clicked, this, &QWidget::close);
     connect(&engine_, &EngineClient::modelsReady, this, [this](const QStringList &models) {
-        EngineConfig effective = settings_.engine;
-        if (!runtimeEngine_.isEmpty())
-            effective.baseUrl = runtimeEngine_;
+        const auto effective = effectiveEngine();
         QString selected = settings_.engine.model;
         if (effective.isOfficialOpenAi() && !models.contains(selected)) {
             selected = models.value(0);
             settings_.engine.model = selected;
+            settingsWindow_->resetVerification();
             saveSettings();
         }
         static_cast<IconComboBox *>(models_)->replaceItems(models, selected, !effective.isOfficialOpenAi());
@@ -566,9 +567,8 @@ void MainWindow::saveSettings()
     settingsWindow_->showSaveStatus(store.status());
     updateSessionMetadata();
 }
-void MainWindow::refreshModels()
+EngineConfig MainWindow::effectiveEngine() const
 {
-    modelsTimer_->stop();
     EngineConfig config = settings_.engine;
     if (!runtimeEngine_.isEmpty())
         config.baseUrl = runtimeEngine_;
@@ -576,21 +576,21 @@ void MainWindow::refreshModels()
         config.apiKey = runtimeKey_;
     if (runtimeSelfSigned_)
         config.allowUntrustedCertificate = true;
+    return config;
+}
+void MainWindow::refreshModels()
+{
+    modelsTimer_->stop();
     modelsError_->setText(QStringLiteral("正在读取模型…"));
     modelsError_->show();
-    engine_.fetchModels(config);
+    engine_.fetchModels(effectiveEngine());
 }
 void MainWindow::startRecognition()
 {
     if (closing_)
         return;
     AppSettings snapshot = settings_;
-    if (!runtimeEngine_.isEmpty())
-        snapshot.engine.baseUrl = runtimeEngine_;
-    if (runtimeKeyProvided_)
-        snapshot.engine.apiKey = runtimeKey_;
-    if (runtimeSelfSigned_)
-        snapshot.engine.allowUntrustedCertificate = true;
+    snapshot.engine = effectiveEngine();
     const QString invalid = snapshot.validate();
     if (!invalid.isEmpty()) {
         setStatus(QStringLiteral("错误"), invalid);
