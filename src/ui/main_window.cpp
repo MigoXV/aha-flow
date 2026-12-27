@@ -260,7 +260,16 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
         handle->installEventFilter(this);
         resizeHandles_.append(handle);
     }
-    settingsWindow_ = new SettingsWindow(settings_, this);
+    // A transient owned dialog inherits the floating window's stacking on some desktops.
+    settingsWindow_ = std::make_unique<SettingsWindow>(settings_);
+    connect(settingsWindow_.get(), &SettingsWindow::windowHidden, this, [this](QSize size, int page) {
+        modelsTimer_->stop();
+        settings_.settingsSize = size;
+        settings_.settingsPage = page;
+        saveSettings();
+    });
+    connect(settingsWindow_.get(), &SettingsWindow::retrySave, this, &MainWindow::saveSettings);
+    connect(settingsWindow_.get(), &SettingsWindow::refreshModels, this, &MainWindow::refreshModels);
     const auto &widgets = settingsWindow_->controls();
     address_ = widgets.address;
     models_ = widgets.models;
@@ -282,6 +291,7 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     connect(address_, &QComboBox::editTextChanged, this, [this](const QString &value) {
         settings_.engine.baseUrl = value;
         runtimeEngine_.clear();
+        settingsWindow_->setRuntimeEngine({});
         saveSettings();
         if (settingsWindow_->isVisible())
             modelsTimer_->start();
@@ -331,14 +341,14 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
         settings_.cache.rootDirectory = value;
         saveSettings();
     });
-    connect(settingsWindow_, &SettingsWindow::realtimeChanged, this,
+    connect(settingsWindow_.get(), &SettingsWindow::realtimeChanged, this,
             [this](const QJsonObject &options, const QJsonObject &draft, const QString &languageMode) {
                 settings_.engine.realtimeOptions = options;
                 settings_.engine.realtimeDraft = draft;
                 settings_.engine.languageMode = languageMode;
                 saveSettings();
             });
-    connect(&session_, &SessionController::configurationChanged, settingsWindow_,
+    connect(&session_, &SessionController::configurationChanged, settingsWindow_.get(),
             &SettingsWindow::setSessionConfiguration);
     auto *commit = new QToolButton(this);
     commit->setText(QStringLiteral("结束本轮"));
@@ -362,8 +372,8 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
         saveSettings();
     });
     connect(browse, &QToolButton::clicked, this, [this] {
-        const QString directory =
-            QFileDialog::getExistingDirectory(this, QStringLiteral("选择录音缓存目录"), cacheDirectory_->text());
+        const QString directory = QFileDialog::getExistingDirectory(
+            settingsWindow_.get(), QStringLiteral("选择录音缓存目录"), cacheDirectory_->text());
         if (!directory.isEmpty())
             cacheDirectory_->setText(directory);
     });
@@ -371,28 +381,25 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     connect(compactRecord_, &QToolButton::clicked, this, &MainWindow::toggleRecording);
     connect(expandButton_, &QToolButton::clicked, this, &MainWindow::toggleCompact);
     connect(settingsButton_, &QToolButton::clicked, this, [this] { showSettings(true); });
-    connect(settingsWindow_, &QDialog::finished, modelsTimer_, &QTimer::stop);
-    connect(settingsWindow_, &SettingsWindow::themeSelected, this, [this](const QString &name) {
+    connect(settingsWindow_.get(), &SettingsWindow::themeSelected, this, [this](const QString &name) {
         if (settings_.theme == name)
             return;
         settings_.theme = name;
         saveSettings();
         applyTheme();
     });
-    connect(settingsWindow_, &SettingsWindow::alwaysOnTopChanged, this, [this](bool enabled) {
+    connect(settingsWindow_.get(), &SettingsWindow::alwaysOnTopChanged, this, [this](bool enabled) {
         settings_.alwaysOnTop = enabled;
         saveSettings();
         // Changing native flags hides a window; restore only windows already visible.
-        for (QWidget *window : {static_cast<QWidget *>(this), static_cast<QWidget *>(settingsWindow_)}) {
-            const bool visible = window->isVisible();
-            const auto geometry = window->geometry();
-            const auto state = window->windowState();
-            window->setWindowFlag(Qt::WindowStaysOnTopHint, enabled);
-            window->setGeometry(geometry);
-            window->setWindowState(state);
-            if (visible)
-                window->show();
-        }
+        const bool visible = isVisible();
+        const auto bounds = geometry();
+        const auto state = windowState();
+        setWindowFlag(Qt::WindowStaysOnTopHint, enabled);
+        setGeometry(bounds);
+        setWindowState(state);
+        if (visible)
+            show();
     });
     connect(close, &QToolButton::clicked, this, &QWidget::close);
     connect(&engine_, &EngineClient::modelsReady, this, [this](const QStringList &models) {
@@ -457,10 +464,13 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     if (autoStart)
         QTimer::singleShot(0, this, &MainWindow::startRecognition);
 }
+MainWindow::~MainWindow() = default;
+
 void MainWindow::setRuntimeOverrides(const QString &engine, const QString &key, bool allowSelfSigned,
                                      bool apiKeyProvided)
 {
     runtimeEngine_ = engine;
+    settingsWindow_->setRuntimeEngine(engine);
     runtimeKey_ = key;
     runtimeKeyProvided_ = apiKeyProvided;
     runtimeSelfSigned_ = allowSelfSigned;
@@ -476,10 +486,8 @@ void MainWindow::enableSystemTray(const QIcon &icon, SystemTray::Availability av
     connect(tray_, &SystemTray::windowRestoreRequested, this, &MainWindow::restoreWindow);
     connect(tray_, &SystemTray::recordingToggleRequested, this, &MainWindow::toggleRecording);
     connect(tray_, &SystemTray::settingsRequested, this, [this] {
-        if (!closing_) {
-            restoreWindow();
+        if (!closing_)
             showSettings(true);
-        }
     });
     connect(tray_, &SystemTray::exitRequested, this, &MainWindow::requestExit);
     connect(tray_, &SystemTray::availabilityChanged, this, [this](bool available) {
@@ -506,7 +514,6 @@ void MainWindow::toggleTrayWindow()
     if (closing_)
         return;
     if (isVisible() && !isMinimized() && tray_ && tray_->available()) {
-        showSettings(false);
         hide();
     } else
         restoreWindow();
@@ -554,11 +561,14 @@ void MainWindow::requestExit()
 }
 void MainWindow::saveSettings()
 {
-    settings_.save(store_);
+    QSettings store;
+    settings_.save(store);
+    settingsWindow_->showSaveStatus(store.status());
     updateSessionMetadata();
 }
 void MainWindow::refreshModels()
 {
+    modelsTimer_->stop();
     EngineConfig config = settings_.engine;
     if (!runtimeEngine_.isEmpty())
         config.baseUrl = runtimeEngine_;
@@ -613,11 +623,10 @@ void MainWindow::showSettings(bool visible)
         if (!settingsWindow_->isVisible()) {
             settingsWindow_->setScreen(screen());
             settingsWindow_->fitToContents();
-            const QRect available = screen()->availableGeometry();
-            settingsWindow_->move(
-                qMax(available.left(), qMin(geometry().right() + 16, available.right() - settingsWindow_->width() + 1)),
-                qMax(available.top(), qMin(y(), available.bottom() - settingsWindow_->height() + 1)));
+            const auto available = screen()->availableGeometry();
+            settingsWindow_->move(available.center() - settingsWindow_->rect().center());
         }
+        settingsWindow_->setWindowState(settingsWindow_->windowState() & ~Qt::WindowMinimized);
         settingsWindow_->show();
         settingsWindow_->raise();
         settingsWindow_->activateWindow();
@@ -636,7 +645,6 @@ void MainWindow::toggleCompact()
     header_->setFixedHeight(compact_ ? 32 : 38);
     if (compact_) {
         expandedSize_ = size();
-        showSettings(false);
     }
     body_->setVisible(!compact_);
     brand_->setVisible(!compact_);
@@ -968,7 +976,6 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (closing_)
         return;
     if (tray_ && tray_->available()) {
-        showSettings(false);
         hide();
         return;
     }

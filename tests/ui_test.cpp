@@ -29,8 +29,8 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QTabWidget>
-#include <QTabBar>
+#include <QStackedWidget>
+#include <QPlainTextEdit>
 #include <QToolButton>
 #include <QTextBlock>
 #include <QTextBlockFormat>
@@ -62,7 +62,7 @@ class UiTest final : public QObject
         window.show();
         window.toggleCompact();
         window.showSettings(true);
-        auto *dialog = window.findChild<aha::SettingsWindow *>();
+        auto *dialog = window.settingsWindow();
         auto *toggle = dialog->findChild<QCheckBox *>("alwaysOnTop");
         QVERIFY(toggle);
         QVERIFY(toggle->isChecked());
@@ -71,7 +71,7 @@ class UiTest final : public QObject
         const QString captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
         if (!captures.isEmpty()) {
             QDir().mkpath(captures);
-            auto *tabs = dialog->findChild<QTabWidget *>("settingsTabs");
+            auto *tabs = dialog->findChild<QStackedWidget *>("settingsPages");
             tabs->setCurrentIndex(tabs->count() - 1);
             for (const QString &theme : {QStringLiteral("vallum"), QStringLiteral("abyssus")}) {
                 dialog->findChild<QPushButton *>(theme == "vallum" ? "themeVallum" : "themeAbyssus")->click();
@@ -90,14 +90,14 @@ class UiTest final : public QObject
         QVERIFY(!saved.alwaysOnTop);
         aha::MainWindow restored(saved, false);
         QVERIFY(!restored.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
-        QVERIFY(!restored.findChild<aha::SettingsWindow *>()->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        QVERIFY(!restored.settingsWindow()->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
         window.hide();
         toggle->setChecked(true);
         QVERIFY(!window.isVisible());
         QVERIFY(dialog->isVisible());
         QCOMPARE(window.geometry(), geometry);
         QVERIFY(window.windowFlags().testFlag(Qt::WindowStaysOnTopHint));
-        QVERIFY(dialog->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        QVERIFY(!dialog->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
         QVERIFY(aha::AppSettings::load(store).alwaysOnTop);
         window.showMinimized();
         toggle->setChecked(false);
@@ -194,12 +194,11 @@ class UiTest final : public QObject
             const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
             if (!captures.isEmpty()) {
                 QDir().mkpath(captures);
-                for (auto *button : dialog.findChildren<QToolButton *>())
-                    if (button->text() == QStringLiteral("语音活动检测"))
-                        button->setChecked(true);
+                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(3);
                 auto *eagerness = dialog.findChild<QSlider *>("turn_detection/eagerness");
                 dialog.findChild<QCheckBox *>("turn_detection/eagerness/send")->setChecked(true);
-                auto *scroll = qobject_cast<QScrollArea *>(dialog.findChild<QTabWidget *>("settingsTabs")->widget(0));
+                auto *scroll =
+                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(3));
                 QCoreApplication::processEvents();
                 scroll->ensureWidgetVisible(eagerness);
                 QCoreApplication::processEvents();
@@ -254,10 +253,9 @@ class UiTest final : public QObject
             if (!captures.isEmpty()) {
                 QDir().mkpath(captures);
                 mode->setCurrentIndex(mode->findData("server_vad"));
-                for (auto *button : dialog.findChildren<QToolButton *>())
-                    if (button->text() == QStringLiteral("语音活动检测"))
-                        button->setChecked(true);
-                auto *scroll = qobject_cast<QScrollArea *>(dialog.findChild<QTabWidget *>("settingsTabs")->widget(0));
+                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(3);
+                auto *scroll =
+                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(3));
                 QCoreApplication::processEvents();
                 scroll->ensureWidgetVisible(slider);
                 QCoreApplication::processEvents();
@@ -297,21 +295,23 @@ class UiTest final : public QObject
 #endif
         if (!hasChinese)
             qWarning("This test host has no preferred CJK font; inspect glyph fallbacks in fonts.json.");
-        auto *dialog = window.findChild<QDialog *>("settingsDialog");
+        auto *dialog = window.settingsWindow();
         auto *transcript = window.findChild<QTextEdit *>("transcript");
         window.session()->transcriptChanged({"font", "中文转写设置录音", true, false, false, {}});
         QJsonArray report;
         for (const QString &theme : {QStringLiteral("vallum"), QStringLiteral("abyssus")}) {
-            window.findChild<QPushButton *>(theme == "vallum" ? "themeVallum" : "themeAbyssus")->click();
+            window.settingsWindow()
+                ->findChild<QPushButton *>(theme == "vallum" ? "themeVallum" : "themeAbyssus")
+                ->click();
             QTest::qWait(30);
             QList<QWidget *> controls{dialog,
                                       transcript,
                                       window.findChild<QLabel *>("recognitionStatus"),
                                       window.findChild<QToolButton *>("recordButton"),
-                                      window.findChild<QComboBox *>("engineAddress"),
-                                      window.findChild<QComboBox *>("engineAddress")->lineEdit(),
-                                      window.findChild<QComboBox *>("model"),
-                                      window.findChild<QTabWidget *>("settingsTabs")->tabBar()};
+                                      window.settingsWindow()->findChild<QComboBox *>("engineAddress"),
+                                      window.settingsWindow()->findChild<QComboBox *>("engineAddress")->lineEdit(),
+                                      window.settingsWindow()->findChild<QComboBox *>("model"),
+                                      window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")};
             for (auto *label : dialog->findChildren<QLabel *>())
                 controls.append(label);
             for (auto *edit : dialog->findChildren<QLineEdit *>())
@@ -383,7 +383,8 @@ class UiTest final : public QObject
             for (int i = 0; i < 4; ++i) {
                 const QRect expanded = window.geometry();
                 // Collapse before queued layout requests from new content are processed.
-                window.session()->transcriptChanged({QString::number(i), QString(200, QChar('W')), true, false, false, {}});
+                window.session()->transcriptChanged(
+                    {QString::number(i), QString(200, QChar('W')), true, false, false, {}});
                 window.findChild<QToolButton *>("compactButton")->click();
                 QCOMPARE(window.height(), 44);
                 QCOMPARE(window.minimumHeight(), 44);
@@ -425,15 +426,17 @@ class UiTest final : public QObject
         window.toggleCompact();
         QCOMPARE(window.size(), QSize(410, 350));
         window.showSettings(true);
-        auto *dialog = window.findChild<QDialog *>("settingsDialog");
+        auto *dialog = window.settingsWindow();
         QVERIFY(dialog->isWindow());
         QVERIFY(dialog->isVisible());
         verifySettingsGeometry(dialog);
         QCOMPARE(window.size(), QSize(410, 350));
-        window.findChild<QTabWidget *>("settingsTabs")->setCurrentIndex(2);
-        window.findChild<QCheckBox *>("cacheEnabled")->setChecked(false);
-        window.findChild<QLineEdit *>("cacheDirectory")->setText(settingsDirectory_.filePath("recordings"));
-        window.findChild<QSlider *>("cacheSliceSeconds")->setValue(42);
+        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(5);
+        window.settingsWindow()->findChild<QCheckBox *>("cacheEnabled")->setChecked(false);
+        window.settingsWindow()
+            ->findChild<QLineEdit *>("cacheDirectory")
+            ->setText(settingsDirectory_.filePath("recordings"));
+        window.settingsWindow()->findChild<QSlider *>("cacheSliceSeconds")->setValue(42);
         QSettings store;
         const auto loaded = aha::AppSettings::load(store);
         QVERIFY(!loaded.cache.enabled);
@@ -469,15 +472,15 @@ class UiTest final : public QObject
             window.grab().save(QDir(screenshots).filePath("compact.png"));
             window.toggleCompact();
             window.showSettings(true);
-            window.findChild<QTabWidget *>("settingsTabs")->setCurrentIndex(0);
+            window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(0);
             QTest::qWait(30);
             dialog->grab().save(QDir(screenshots).filePath("settings.png"));
-            for (int tab = 1; tab < 4; ++tab) {
-                window.findChild<QTabWidget *>("settingsTabs")->setCurrentIndex(tab);
+            for (int tab = 1; tab < 7; ++tab) {
+                window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(tab);
                 QTest::qWait(30);
                 dialog->grab().save(QDir(screenshots).filePath(QStringLiteral("settings-%1.png").arg(tab)));
             }
-            window.findChild<QPushButton *>("themeAbyssus")->click();
+            window.settingsWindow()->findChild<QPushButton *>("themeAbyssus")->click();
             QTest::qWait(30);
             window.grab().save(QDir(screenshots).filePath("expanded-dark.png"));
             dialog->grab().save(QDir(screenshots).filePath("settings-dark.png"));
@@ -521,7 +524,7 @@ class UiTest final : public QObject
         selection.setPosition(0);
         selection.setPosition(3, QTextCursor::KeepAnchor);
         text->setTextCursor(selection);
-        window.findChild<QPushButton *>("themeAbyssus")->click();
+        window.settingsWindow()->findChild<QPushButton *>("themeAbyssus")->click();
         QCOMPARE(text->toPlainText(), QStringLiteral("第一段第一行\n第一段第二行\n第二段"));
         QCOMPARE(text->textCursor().selectedText(), QStringLiteral("第一段"));
         QCOMPARE(first.begin().fragment().charFormat().foreground().color(), QColor("#E7EEF4"));
@@ -544,8 +547,89 @@ class UiTest final : public QObject
         auto *scroll = text->verticalScrollBar();
         QVERIFY(scroll->maximum() > 44);
         scroll->setValue(44);
-        window.findChild<QPushButton *>("themeVallum")->click();
+        window.settingsWindow()->findChild<QPushButton *>("themeVallum")->click();
         QCOMPARE(scroll->value(), 44);
+    }
+    void independentSettingsAndSoftPrompt()
+    {
+        aha::AppSettings settings;
+        settings.engine.baseUrl = "http://127.0.0.1:1";
+        aha::MainWindow window(settings, false);
+        window.show();
+        window.showSettings(true);
+        auto *dialog = window.settingsWindow();
+        window.toggleCompact();
+        QVERIFY(dialog->isVisible());
+        QVERIFY(!dialog->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
+        auto *pages = dialog->findChild<QStackedWidget *>("settingsPages");
+        QCOMPARE(pages->count(), 7);
+        auto *picker = dialog->findChild<QComboBox *>("pagePicker");
+        dialog->resize(520, 480);
+        QTRY_VERIFY(picker->isVisible());
+        picker->setCurrentIndex(2);
+        QCOMPARE(pages->currentIndex(), 2);
+        auto *toggle = dialog->findChild<QCheckBox *>("transcription/soft_prompt/send");
+        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        QVERIFY(!toggle->isChecked());
+        QVERIFY(!name->isEnabled());
+        QCOMPARE(name->currentText(), "names");
+        toggle->click();
+        QVERIFY(name->isEnabled());
+        name->setEditText("team");
+        QSettings store;
+        auto load = [&] { return aha::AppSettings::load(store); };
+        QCOMPARE(load().engine.realtimeOptions["transcription"].toObject()["soft_prompt"].toString(), "team");
+        dialog->controls().enableAha->click();
+        QVERIFY(!toggle->isEnabled());
+        QVERIFY(!name->isEnabled());
+        dialog->controls().enableAha->click();
+        window.setRuntimeOverrides("https://api.openai.com", {}, false, false);
+        QVERIFY(!name->isEnabled());
+        window.setRuntimeOverrides({}, {}, false, false);
+        QVERIFY(name->isEnabled());
+        name->setEditText("invalid name");
+        QVERIFY(!load().validate().isEmpty());
+        name->setEditText("team");
+        toggle->click();
+        QVERIFY(!load().engine.realtimeOptions.contains("transcription"));
+        dialog->close();
+        const auto saved = load();
+        QCOMPARE(saved.settingsPage, 2);
+        QCOMPARE(saved.settingsSize, QSize(520, 480));
+        aha::SettingsWindow restored(saved);
+        QCOMPARE(restored.findChild<QStackedWidget *>("settingsPages")->currentIndex(), 2);
+        QCOMPARE(restored.findChild<QComboBox *>("transcription/soft_prompt")->currentText(), "team");
+    }
+    void settingsPageLayouts()
+    {
+        const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
+        if (!captures.isEmpty())
+            QDir().mkpath(captures);
+        aha::AppSettings settings;
+        settings.engine.model = "qwen3-asr";
+        settings.engine.baseUrl = "http://127.0.0.1:54782";
+        settings.engine.language = "zh";
+        settings.cache.rootDirectory = "/home/user/aha-flow/recordings";
+        aha::SettingsWindow dialog(settings);
+        auto *pages = dialog.findChild<QStackedWidget *>("settingsPages");
+        dialog.findChild<QCheckBox *>("transcription/soft_prompt/send")->click();
+        dialog.show();
+        for (auto theme : {"vallum", "abyssus"}) {
+            dialog.applyTheme(theme);
+            for (auto w : {1040, 768, 420}) {
+                dialog.resize(w, w == 420 ? 520 : 720);
+                for (int i = 0; i < pages->count(); ++i) {
+                    pages->setCurrentIndex(i);
+                    QCoreApplication::processEvents();
+                    auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+                    QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+                    QCOMPARE(dialog.width(), w);
+                    QCOMPARE(dialog.findChild<QComboBox *>("pagePicker")->isVisible(), w < 880);
+                    if (!captures.isEmpty())
+                        dialog.grab().save(QDir(captures).filePath(QString("%1-%2-%3.png").arg(theme).arg(w).arg(i)));
+                }
+            }
+        }
     }
     void keyboardSettingsAndLongFields()
     {
@@ -556,23 +640,24 @@ class UiTest final : public QObject
         aha::MainWindow window(settings, false);
         window.show();
         window.showSettings(true);
-        auto *dialog = window.findChild<QDialog *>("settingsDialog");
+        auto *dialog = window.settingsWindow();
         QTest::qWait(20);
         verifySettingsGeometry(dialog);
-        auto *model = window.findChild<QComboBox *>("model");
-        QVERIFY(model->width() < window.findChild<QComboBox *>("engineAddress")->width());
-        auto *enginePage = qobject_cast<QScrollArea *>(window.findChild<QTabWidget *>("settingsTabs")->currentWidget());
+        auto *model = window.settingsWindow()->findChild<QComboBox *>("model");
+        QVERIFY(model->width() < window.settingsWindow()->findChild<QComboBox *>("engineAddress")->width());
+        auto *enginePage = qobject_cast<QScrollArea *>(
+            window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->currentWidget());
         enginePage->ensureWidgetVisible(model);
         QVERIFY(enginePage->viewport()->rect().contains(
             QRect(model->mapTo(enginePage->viewport(), QPoint()), model->size())));
-        window.findChild<QTabWidget *>("settingsTabs")->setCurrentIndex(2);
-        auto *toggle = window.findChild<QCheckBox *>("cacheEnabled");
+        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(5);
+        auto *toggle = window.settingsWindow()->findChild<QCheckBox *>("cacheEnabled");
         toggle->setFocus();
         QTest::keyClick(toggle, Qt::Key_Space);
         QVERIFY(!toggle->isChecked());
         QSettings store;
         QVERIFY(!aha::AppSettings::load(store).cache.enabled);
-        auto *directory = window.findChild<QLineEdit *>("cacheDirectory");
+        auto *directory = window.settingsWindow()->findChild<QLineEdit *>("cacheDirectory");
         QTest::qWait(20);
         const QSize cacheSize = dialog->size();
         const QString path = settingsDirectory_.path() + "/" + QString(300, QLatin1Char('a'));
@@ -596,9 +681,9 @@ class UiTest final : public QObject
             QTest::qWait(30);
             verifySettingsGeometry(&dialog);
             const int engineHeight = dialog.height();
-            QCOMPARE(engineHeight, qMin(360, int(dialog.screen()->availableGeometry().height() * 0.85)));
-            auto *tabs = dialog.findChild<QTabWidget *>("settingsTabs");
-            for (int tab : {1, 2, 3, 0}) {
+            QVERIFY(engineHeight >= qMin(720, dialog.screen()->availableSize().height() - 56));
+            auto *tabs = dialog.findChild<QStackedWidget *>("settingsPages");
+            for (int tab : {1, 2, 3, 4, 5, 6, 0}) {
                 tabs->setCurrentIndex(tab);
                 QTest::qWait(20);
                 QCOMPARE(dialog.height(), engineHeight);
@@ -857,8 +942,9 @@ class UiTest final : public QObject
   private:
     static void verifySettingsGeometry(QDialog *dialog)
     {
-        QCOMPARE(dialog->width(), 480);
-        QVERIFY(dialog->height() <= int(dialog->screen()->availableGeometry().height() * 0.85));
+        QVERIFY(dialog->width() > 480);
+        QVERIFY(dialog->width() <= dialog->screen()->availableSize().width());
+        QVERIFY(dialog->height() <= dialog->screen()->availableSize().height());
         auto *footer = dialog->findChild<QWidget *>("settingsFooter");
         QVERIFY(footer);
         QVERIFY(footer->isVisible());

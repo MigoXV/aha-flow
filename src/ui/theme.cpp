@@ -9,6 +9,7 @@
 static void registerUiResources()
 {
     Q_INIT_RESOURCE(aha_ui_assets);
+    Q_INIT_RESOURCE(aha_brand);
 }
 
 namespace aha
@@ -47,13 +48,13 @@ void initializeUiResources()
 const Theme &theme(bool dark)
 {
     static const Theme vallum{QColor("#F8F7F2"), QColor("#F3F1EA"), QColor("#FCFBF8"), QColor("#EEECE5"),
-                              QColor("#EDF1EE"), QColor("#D8DCD7"), QColor("#C7CDC8"), QColor("#252A2A"),
-                              QColor("#656C69"), QColor("#AFC2BC"), QColor("#5D706C"), QColor("#78968F"),
-                              QColor("#252A2A"), QColor("#F8F7F2")};
+                              QColor("#E3E9E5"), QColor("#EDF1EE"), QColor("#D8DCD7"), QColor("#C7CDC8"),
+                              QColor("#252A2A"), QColor("#656C69"), QColor("#AFC2BC"), QColor("#5D706C"),
+                              QColor("#78968F"), QColor("#252A2A"), QColor("#F8F7F2")};
     static const Theme abyssus{QColor("#080A0D"), QColor("#0B0F13"), QColor("#111820"), QColor("#151E27"),
-                               QColor("#16212A"), QColor("#273746"), QColor("#3A5268"), QColor("#E7EEF4"),
-                               QColor("#AAB7C3"), QColor("#9FC4E2"), QColor("#B4D2E9"), QColor("#789FBE"),
-                               QColor("#9FC4E2"), QColor("#080A0D")};
+                               QColor("#1D2B37"), QColor("#16212A"), QColor("#273746"), QColor("#3A5268"),
+                               QColor("#E7EEF4"), QColor("#AAB7C3"), QColor("#9FC4E2"), QColor("#B4D2E9"),
+                               QColor("#789FBE"), QColor("#9FC4E2"), QColor("#080A0D")};
     return dark ? abyssus : vallum;
 }
 
@@ -169,12 +170,27 @@ QString themeStyleSheet(bool dark)
         QMenu::item:selected { background: @hover; }
         QMenu::item:disabled { color: @secondary; }
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
-        QTabWidget::pane { border: 0; }
-        QTabBar { border-bottom: 1px solid @border; }
-        QTabBar::tab { color: @secondary; border-bottom: 1px solid transparent; padding: 0 0 6px 0;
-                        margin-right: 20px; min-height: 25px; }
-        QTabBar::tab:selected { color: @text; border-bottom-color: @strongAccent; }
-        QTabBar::tab:focus { background: @hover; }
+        QDialog#settingsDialog { background: @bg; }
+        QScrollArea#rail { background: @rail; border-right: 1px solid @border; }
+        QWidget#settingsFooter { border-top: 1px solid @border; }
+        QDialog#settingsDialog QPushButton { border-radius: 8px; padding: 0 16px; }
+        QDialog#settingsDialog QComboBox, QDialog#settingsDialog QLineEdit,
+        QDialog#settingsDialog QPlainTextEdit { border-radius: 6px; }
+        QDialog#settingsDialog QPlainTextEdit { padding: 8px; }
+        QDialog#settingsDialog QPushButton#navItem {
+            background: transparent; text-align: left; padding-left: 12px;
+            border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 6px;
+        }
+        QDialog#settingsDialog QPushButton#navItem:hover { background: @hover; }
+        QDialog#settingsDialog QPushButton#navItem:checked {
+            background: @selected; border-left: 3px solid @strongAccent; font-weight: 600;
+        }
+        QDialog#settingsDialog QPushButton#navItem:focus { border-color: @focus; }
+        QDialog#settingsDialog QPushButton#settingsDone { background: @primary; color: @onPrimary; }
+        QDialog#settingsDialog QPushButton#settingsDone:focus { border: 2px solid @focus; }
+        QDialog#settingsDialog QPushButton#inspectSession { background: transparent; border-color: transparent; }
+        QDialog#settingsDialog QPushButton#inspectSession:hover { background: @hover; }
+        QDialog#settingsDialog QPushButton#inspectSession:focus { border-color: @focus; }
         QTextEdit, QScrollArea { border: 0; background: transparent; padding: 0; }
         QProgressBar { border: 0; background: @border; border-radius: 0; }
         QProgressBar::chunk { background: @strongAccent; }
@@ -189,6 +205,8 @@ QString themeStyleSheet(bool dark)
                                                 {"@strongBorder", t.strongBorder.name()},
                                                 {"@text", t.text.name()},
                                                 {"@secondary", t.secondaryText.name()},
+                                                {"@selected", t.selected.name()},
+                                                {"@rail", t.secondaryBackground.name()},
                                                 {"@hover", t.hover.name()},
                                                 {"@surface", t.surface.name()},
                                                 {"@subtle", t.subtle.name()},

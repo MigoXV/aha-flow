@@ -222,7 +222,7 @@ ThemeChoice::ThemeChoice(bool darkChoice, QWidget *parent) : QPushButton(parent)
     setAccessibleName(darkChoice ? QStringLiteral("苍渊，深色主题") : QStringLiteral("白垣，浅色主题"));
     setCheckable(true);
     setFixedHeight(64);
-    setMinimumWidth(190);
+    setMinimumWidth(168);
     setCursor(Qt::PointingHandCursor);
 }
 
@@ -240,11 +240,11 @@ void ThemeChoice::paintEvent(QPaintEvent *)
     p.drawRoundedRect(QRectF(16, 12, 32, 40), 3, 3);
     p.fillRect(QRect(20, 18, 24, 3), preview.secondaryText);
     p.fillRect(QRect(20, 25, 20, 2), preview.accent);
-    p.setFont(uiFont(12, true));
+    p.setFont(uiFont(14, true));
     p.setPen(t.text);
     p.drawText(QRect(64, 13, width() - 80, 18), Qt::AlignVCenter,
                darkChoice_ ? QStringLiteral("苍渊") : QStringLiteral("白垣"));
-    p.setFont(uiFont(11));
+    p.setFont(uiFont(13));
     p.setPen(t.secondaryText);
     const QString description = isChecked()   ? QStringLiteral("已选择")
                                 : darkChoice_ ? QStringLiteral("深色与微光")

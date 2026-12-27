@@ -2,16 +2,16 @@
 
 #include "core/settings.h"
 #include <QDialog>
-#include <QMetaObject>
 
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QSlider;
-class QScreen;
-class QTabWidget;
+class QStackedWidget;
 class QToolButton;
+class QVBoxLayout;
 
 namespace aha
 {
@@ -28,33 +28,52 @@ class SettingsWindow final : public QDialog
 {
     Q_OBJECT
   public:
-    explicit SettingsWindow(const AppSettings &settings, QWidget *parent);
+    explicit SettingsWindow(const AppSettings &settings, QWidget *parent = nullptr);
     const SettingsControls &controls() const
     {
         return controls_;
     }
     void applyTheme(const QString &name);
     void fitToContents();
+    void setRuntimeEngine(const QString &address);
+    void showSaveStatus(QSettings::Status status);
     void setSessionConfiguration(const QJsonObject &requested, const QJsonObject &effective);
   signals:
     void realtimeChanged(const QJsonObject &options, const QJsonObject &draft, const QString &languageMode);
     void themeSelected(const QString &name);
     void alwaysOnTopChanged(bool enabled);
+    void retrySave();
+    void refreshModels();
+    void windowHidden(QSize size, int page);
 
   protected:
     bool eventFilter(QObject *object, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
   private:
+    void buildShell();
+    void buildEngine(const AppSettings &settings);
+    void buildRecognition(const EngineConfig &engine);
+    void buildPreferences(const AppSettings &settings);
     void rebuildRealtimeOptions();
+    void updateSoftPrompt();
+    void watchScreen(QScreen *screen);
+    void updateLayout();
+    void showConfiguration();
     QJsonObject realtimeDraft_, requested_, effective_;
     SettingsControls controls_{};
-    QTabWidget *tabs_;
-    void scheduleFit();
-    void watchScreen(QScreen *screen);
+    QStackedWidget *pages_;
+    QWidget *sidebar_, *header_, *footer_;
+    QComboBox *pagePicker_, *softName_;
+    QCheckBox *softToggle_;
+    QLabel *title_, *softHelp_, *saveHint_;
+    QPushButton *retry_, *inspect_;
+    QBoxLayout *choices_;
+    QString runtimeAddress_;
+    QSettings::Status saveStatus_ = QSettings::NoError;
     QMetaObject::Connection geometryConnection_, dpiConnection_;
-    bool fitPending_ = false, screenConnected_ = false;
-    bool dragging_ = false;
-    QPoint dragStart_, windowStart_;
+    bool screenConnected_ = false;
 };
 } // namespace aha

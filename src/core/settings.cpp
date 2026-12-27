@@ -33,6 +33,8 @@ AppSettings AppSettings::load(QSettings &store)
     s.recentServers = store.value("engine/recent").toStringList();
     s.theme = store.value("ui/theme", "vallum").toString() == "abyssus" ? "abyssus" : "vallum";
     s.alwaysOnTop = store.value("ui/alwaysOnTop", s.alwaysOnTop).toBool();
+    s.settingsSize = store.value("ui/settingsSize", s.settingsSize).toSize();
+    s.settingsPage = store.value("ui/settingsPage", 0).toInt();
     s.recentServers.removeDuplicates();
     while (s.recentServers.size() > 5)
         s.recentServers.removeLast();
@@ -58,6 +60,8 @@ void AppSettings::save(QSettings &store) const
     store.setValue("cache/sliceSeconds", cache.rawSliceSeconds);
     store.setValue("ui/theme", theme);
     store.setValue("ui/alwaysOnTop", alwaysOnTop);
+    store.setValue("ui/settingsSize", settingsSize);
+    store.setValue("ui/settingsPage", settingsPage);
     store.sync();
 }
 

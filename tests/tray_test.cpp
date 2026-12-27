@@ -1,3 +1,4 @@
+#include "ui/settings_window.h"
 #include "ui/main_window.h"
 #include <QAction>
 #include <QApplication>
@@ -105,10 +106,10 @@ class TrayTest final : public QObject
         QVERIFY(!window.isMinimized());
         window.close();
         action(window, "traySettings")->trigger();
-        QVERIFY(window.isVisible());
-        QVERIFY(window.findChild<QDialog *>("settingsDialog")->isVisible());
-        window.close();
-        QVERIFY(!window.findChild<QDialog *>("settingsDialog")->isVisible());
+        QVERIFY(!window.isVisible());
+        QVERIFY(window.settingsWindow()->isVisible());
+        window.settingsWindow()->close();
+        QVERIFY(!window.settingsWindow()->isVisible());
         host = false;
         controller->refreshAvailability();
         QVERIFY(window.isVisible());

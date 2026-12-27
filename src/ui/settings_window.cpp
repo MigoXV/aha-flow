@@ -10,23 +10,20 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMouseEvent>
+#include <QHideEvent>
 #include <QScrollArea>
-#include <QScrollBar>
+#include <QPainter>
+#include <QSvgRenderer>
 #include <QScreen>
 #include <QShowEvent>
 #include <QSlider>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPlainTextEdit>
-#include <QRegularExpression>
-#include <QTabBar>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QToolButton>
-#include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
-#include <QtMath>
 
 namespace aha
 {
@@ -35,9 +32,10 @@ namespace
 QLabel *label(const QString &text, QWidget *parent, bool caption = false)
 {
     auto *l = new QLabel(text, parent);
-    l->setFont(uiFont(caption ? 11 : 12, !caption));
+    l->setFont(uiFont(caption ? 13 : 14, !caption));
     l->setProperty("role", caption ? "caption" : "label");
     l->setMinimumHeight(caption ? 16 : 18);
+    l->setTextFormat(Qt::PlainText);
     l->setWordWrap(true);
     return l;
 }
@@ -47,31 +45,14 @@ QWidget *field(const QString &name, QWidget *control, QWidget *parent)
     auto *group = new QWidget(parent);
     auto *layout = new QVBoxLayout(group);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
+    layout->setSpacing(8);
     auto *l = label(name, group);
     l->setBuddy(control);
     control->setAccessibleName(name);
-    control->setFixedHeight(32);
-    control->setFont(uiFont(12));
+    control->setFixedHeight(40);
+    control->setFont(uiFont(14));
     layout->addWidget(l);
     layout->addWidget(control);
-    return group;
-}
-
-QWidget *inlineField(const QString &name, QWidget *control, QWidget *parent)
-{
-    auto *group = new QWidget(parent);
-    auto *layout = new QHBoxLayout(group);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
-    auto *l = label(name, group);
-    l->setWordWrap(false);
-    l->setBuddy(control);
-    control->setAccessibleName(name);
-    control->setFont(uiFont(12));
-    control->setFixedHeight(32);
-    layout->addWidget(l);
-    layout->addWidget(control, 1);
     return group;
 }
 
@@ -82,7 +63,7 @@ QCheckBox *preference(QVBoxLayout *layout, const QString &name, const QString &h
     horizontal->setContentsMargins(0, 0, 0, 0);
     horizontal->setSpacing(12);
     auto *copy = new QVBoxLayout;
-    copy->setSpacing(0);
+    copy->setSpacing(4);
     copy->addWidget(label(name, row));
     copy->addWidget(label(help, row, true));
     horizontal->addLayout(copy, 1);
@@ -93,77 +74,186 @@ QCheckBox *preference(QVBoxLayout *layout, const QString &name, const QString &h
     return toggle;
 }
 
-QVBoxLayout *page(QTabWidget *tabs, const QString &title)
+void divider(QVBoxLayout *layout)
 {
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setFrameShape(QFrame::NoFrame);
-    auto *contents = new QWidget;
-    auto *layout = new QVBoxLayout(contents);
-    layout->setContentsMargins(0, 8, 0, 6);
-    layout->setSpacing(10);
-    layout->setAlignment(Qt::AlignTop);
-    layout->setSizeConstraint(QLayout::SetMinimumSize);
-    scroll->setWidget(contents);
-    tabs->addTab(scroll, title);
-    return layout;
+    auto *line = new QFrame;
+    line->setProperty("role", "divider");
+    line->setFixedHeight(1);
+    layout->addWidget(line);
 }
 
+void section(QVBoxLayout *layout, const QString &text)
+{
+    if (layout->count()) {
+        layout->addSpacing(8);
+        divider(layout);
+        layout->addSpacing(8);
+    }
+    auto *heading = label(text, nullptr);
+    heading->setFont(uiFont(18, true));
+    layout->addWidget(heading);
+}
+
+QPushButton *action(const QString &name, const char *id)
+{
+    auto *button = new QPushButton(name);
+    button->setObjectName(id);
+    button->setAutoDefault(false);
+    button->setFixedHeight(40);
+    button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+enum Page { Engine, Recognition, Prompts, Audio, Correction, Cache, Appearance };
+
+QVBoxLayout *body(QStackedWidget *pages, Page page)
+{
+    auto *scroll = static_cast<QScrollArea *>(pages->widget(page));
+    return static_cast<QVBoxLayout *>(scroll->widget()->layout());
+}
 } // namespace
 
-SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : QDialog(parent)
+SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
+    : QDialog(parent, Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
+                          Qt::WindowCloseButtonHint),
+      realtimeDraft_(settings.engine.realtimeDraft)
 {
-    realtimeDraft_ = settings.engine.realtimeDraft;
     setObjectName("settingsDialog");
     setWindowTitle(QStringLiteral("aha-flow 设置"));
-    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
-    setWindowFlag(Qt::WindowStaysOnTopHint, settings.alwaysOnTop);
-    setAttribute(Qt::WA_TranslucentBackground);
-    setFont(uiFont(12));
-    setFixedWidth(480);
-    auto *outer = new QVBoxLayout(this);
+    setAttribute(Qt::WA_QuitOnClose, false);
+    setFont(uiFont());
+    buildShell();
+    buildEngine(settings);
+    buildRecognition(settings.engine);
+    buildPreferences(settings);
+    updateSoftPrompt();
+    applyTheme(settings.theme);
+    pages_->setCurrentIndex(qBound(0, settings.settingsPage, pages_->count() - 1));
+    resize(settings.settingsSize.isValid() ? settings.settingsSize : QSize(1040, 720));
+    updateLayout();
+}
+
+void SettingsWindow::buildShell()
+{
+    auto *outer = new QHBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
-    auto *shell = new QFrame(this);
-    shell->setObjectName("settingsShell");
-    outer->addWidget(shell);
-    auto *layout = new QVBoxLayout(shell);
-    layout->setContentsMargins(15, 7, 15, 7); // 16px including the shell border.
-    layout->setSpacing(0);
-    auto *header = new QWidget(shell);
-    header->setFixedHeight(36);
-    auto *headerLayout = new QHBoxLayout(header);
-    headerLayout->setContentsMargins(0, 0, 0, 0);
-    headerLayout->setSpacing(8);
-    auto *title = label(QStringLiteral("设置"), header);
-    title->setFont(uiFont(14, true));
-    title->setProperty("role", "heading");
-    headerLayout->addWidget(title, 1);
-    auto *close = new QToolButton(header);
-    close->setProperty("iconName", "close");
-    close->setToolTip(QStringLiteral("关闭设置"));
-    close->setAccessibleName(QStringLiteral("关闭设置"));
-    close->setIconSize(QSize(16, 16));
-    close->setFixedSize(28, 28);
-    headerLayout->addWidget(close);
-    layout->addWidget(header);
-    header->setProperty("settingsDragHandle", true);
-    title->setProperty("settingsDragHandle", true);
-    header->installEventFilter(this);
-    title->installEventFilter(this);
-    connect(close, &QToolButton::clicked, this, &QDialog::reject);
+    outer->setSpacing(0);
+    auto *rail = new QScrollArea;
+    rail->setObjectName("rail");
+    rail->setFixedWidth(232);
+    rail->setWidgetResizable(true);
+    rail->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    rail->setFrameShape(QFrame::NoFrame);
+    sidebar_ = rail;
+    outer->addWidget(rail);
+    auto *menu = new QWidget;
+    auto *nav = new QVBoxLayout(menu);
+    nav->setContentsMargins(16, 32, 16, 24);
+    nav->setSpacing(4);
+    rail->setWidget(menu);
+    auto *brand = new QHBoxLayout;
+    brand->setContentsMargins(12, 0, 0, 0);
+    auto *logo = new QLabel;
+    QPixmap mark(72, 72);
+    mark.setDevicePixelRatio(2);
+    mark.fill(Qt::transparent);
+    QPainter painter(&mark);
+    QSvgRenderer renderer(QStringLiteral(":/aha/ui/aha-flow.svg"));
+    renderer.render(&painter, QRectF(0, 0, 36, 36));
+    painter.end();
+    logo->setPixmap(mark);
+    logo->setFixedSize(36, 36);
+    brand->addWidget(logo);
+    auto *name = label("aha-flow", menu);
+    name->setFont(uiFont(20, true));
+    brand->addWidget(name, 1);
+    nav->addLayout(brand);
+    const QStringList titles{"识别引擎", "转写选项", "提示词与关键词", "断句与降噪", "文本纠错", "录音缓存", "外观"};
+    auto *buttons = new QButtonGroup(this);
+    auto *main = new QVBoxLayout;
+    main->setSpacing(0);
+    outer->addLayout(main, 1);
+    header_ = new QWidget;
+    auto *heading = new QHBoxLayout(header_);
+    heading->setSpacing(8);
+    title_ = label(titles.first(), header_);
+    title_->setFont(uiFont(28, true));
+    title_->setObjectName("pageTitle");
+    title_->setMinimumHeight(44);
+    title_->setWordWrap(false);
+    heading->addWidget(title_, 1);
+    pagePicker_ = new IconComboBox;
+    pagePicker_->setObjectName("pagePicker");
+    pagePicker_->setAccessibleName("设置页面");
+    pagePicker_->setFixedHeight(40);
+    pagePicker_->addItems(titles);
+    heading->addWidget(pagePicker_, 1);
+    main->addWidget(header_);
+    pages_ = new QStackedWidget;
+    pages_->setObjectName("settingsPages");
+    pages_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    main->addWidget(pages_, 1);
+    for (int i = 0; i < titles.size(); ++i) {
+        if (i == Engine || i == Correction || i == Appearance) {
+            nav->addSpacing(i == Engine ? 28 : 20);
+            auto *group = label(i == Engine ? "语音识别" : i == Correction ? "处理与存储" : "应用", menu, true);
+            group->setContentsMargins(12, 0, 0, 4);
+            nav->addWidget(group);
+        }
+        auto *item = action(titles[i], "navItem");
+        item->setCheckable(true);
+        item->setChecked(i == 0);
+        buttons->addButton(item, i);
+        nav->addWidget(item);
+        auto *scroll = new QScrollArea;
+        scroll->setAccessibleName(titles[i]);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setFrameShape(QFrame::NoFrame);
+        auto *contents = new QWidget;
+        auto *layout = new QVBoxLayout(contents);
+        layout->setSpacing(16);
+        layout->setAlignment(Qt::AlignTop);
+        layout->setSizeConstraint(QLayout::SetMinimumSize);
+        scroll->setWidget(contents);
+        pages_->addWidget(scroll);
+    }
+    nav->addStretch();
+    inspect_ = action("查看会话配置", "inspectSession");
+    inspect_->setToolTip("查看最近一次连接的请求与服务端有效配置");
+    connect(inspect_, &QPushButton::clicked, this, &SettingsWindow::showConfiguration);
 
-    tabs_ = new QTabWidget(shell);
-    tabs_->setObjectName("settingsTabs");
-    tabs_->tabBar()->setFont(uiFont(13, true));
-    tabs_->setDocumentMode(true);
-    tabs_->setUsesScrollButtons(false);
-    tabs_->tabBar()->setDrawBase(false);
-    tabs_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Ignored);
-    layout->addWidget(tabs_, 1);
+    footer_ = new QWidget;
+    footer_->setObjectName("settingsFooter");
+    auto *actions = new QHBoxLayout(footer_);
+    actions->setSpacing(12);
+    saveHint_ = label({}, footer_, true);
+    actions->addWidget(saveHint_, 1);
+    retry_ = action("重试保存", "retrySave");
+    actions->addWidget(retry_);
+    connect(retry_, &QPushButton::clicked, this, &SettingsWindow::retrySave);
+    actions->addWidget(inspect_);
+    auto *done = action("完成", "settingsDone");
+    done->setAccessibleName("完成设置");
+    done->setMinimumWidth(88);
+    actions->addWidget(done);
+    connect(done, &QPushButton::clicked, this, &QDialog::accept);
+    main->addWidget(footer_);
+    connect(buttons, &QButtonGroup::idClicked, pages_, &QStackedWidget::setCurrentIndex);
+    connect(pagePicker_, &QComboBox::currentIndexChanged, pages_, &QStackedWidget::setCurrentIndex);
+    connect(pages_, &QStackedWidget::currentChanged, this, [this, buttons, titles](int i) {
+        buttons->button(i)->setChecked(true);
+        pagePicker_->setCurrentIndex(i);
+        title_->setText(titles[i]);
+        updateLayout();
+    });
+    QWidget::setTabOrder(buttons->button(Appearance), pagePicker_);
+}
 
-    auto *enginePage = page(tabs_, QStringLiteral("识别引擎"));
-    auto *engine = enginePage;
+void SettingsWindow::buildEngine(const AppSettings &settings)
+{
+    auto *engine = body(pages_, Engine);
+    section(engine, "连接");
     controls_.address = new IconComboBox;
     controls_.address->setObjectName("engineAddress");
     controls_.address->setEditable(true);
@@ -171,66 +261,43 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
     controls_.address->setMinimumContentsLength(16);
     controls_.address->addItems(settings.recentServers);
     controls_.address->setEditText(settings.engine.baseUrl);
-    engine->addWidget(field(QStringLiteral("服务基地址"), controls_.address, shell));
-    auto *pair = new QWidget;
-    auto *pairLayout = new QHBoxLayout(pair);
-    pairLayout->setContentsMargins(0, 0, 0, 0);
-    pairLayout->setSpacing(12);
-    controls_.models = new IconComboBox(pair);
+    controls_.address->setInsertPolicy(QComboBox::NoInsert);
+    engine->addWidget(field(QStringLiteral("服务基地址"), controls_.address, this));
+    controls_.models = new IconComboBox;
     controls_.models->setObjectName("model");
     controls_.models->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     controls_.models->setMinimumContentsLength(12);
     controls_.models->addItem(settings.engine.model);
-    pairLayout->addWidget(inlineField(QStringLiteral("模型"), controls_.models, pair), 1);
-    controls_.language = new QLineEdit(settings.engine.language, pair);
-    controls_.language->setPlaceholderText(QStringLiteral("留空默认"));
-    controls_.language->setToolTip(QStringLiteral("留空使用服务端默认值"));
-    auto *languageField = inlineField(QStringLiteral("语言"), controls_.language, pair);
-    languageField->setFixedWidth(160);
-    pairLayout->addWidget(languageField);
-    engine->addWidget(pair);
-    controls_.modelsError = label({}, shell, true);
+    auto *modelRow = new QHBoxLayout;
+    modelRow->setSpacing(12);
+    modelRow->addWidget(field("模型", controls_.models, this), 1);
+    auto *refresh = action("刷新模型", "refreshModels");
+    connect(refresh, &QPushButton::clicked, this, &SettingsWindow::refreshModels);
+    modelRow->addWidget(refresh, 0, Qt::AlignBottom);
+    engine->addLayout(modelRow);
+    controls_.modelsError = label({}, this, true);
     controls_.modelsError->setObjectName("modelsError");
     controls_.modelsError->setMinimumWidth(0);
     controls_.modelsError->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     controls_.modelsError->hide();
     engine->addWidget(controls_.modelsError);
-    auto *security = enginePage;
     controls_.apiKey = new QLineEdit(settings.engine.apiKey);
     controls_.apiKey->setEchoMode(QLineEdit::Password);
     controls_.apiKey->setPlaceholderText(QStringLiteral("可选；仅用于识别引擎"));
-    security->addWidget(inlineField(QStringLiteral("API Key"), controls_.apiKey, shell));
+    engine->addWidget(field(QStringLiteral("API Key"), controls_.apiKey, this));
+    section(engine, "安全与协议");
     controls_.allowUntrusted =
-        preference(security, QStringLiteral("允许自签名证书"), QStringLiteral("仅用于你信任的局域网服务。"),
+        preference(engine, QStringLiteral("允许自签名证书"), QStringLiteral("仅用于你信任的局域网服务。"),
                    settings.engine.allowUntrustedCertificate);
-    controls_.enableAha = preference(security, QStringLiteral("AHA 扩展协议"),
-                                     QStringLiteral("显示中间预览与语义轮次状态。"), settings.engine.enableAha);
-
-    const auto group = [this, engine](const QString &title) {
-        auto *header = new QToolButton;
-        header->setText(title);
-        header->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        header->setArrowType(Qt::RightArrow);
-        header->setCheckable(true);
-        header->setMinimumHeight(32);
-        header->setAccessibleName(title);
-        engine->addWidget(header);
-        auto *body = new QWidget;
-        auto *layout = new QVBoxLayout(body);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(10);
-        engine->addWidget(body);
-        body->hide();
-        connect(header, &QToolButton::toggled, body, [header, body](bool open) {
-            body->setVisible(open);
-            header->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
-        });
-        return layout;
-    };
+    controls_.enableAha = preference(engine, QStringLiteral("AHA 扩展协议"),
+                                     QStringLiteral("支持中间预览、语义轮次和软提示词。"), settings.engine.enableAha);
+}
+void SettingsWindow::buildRecognition(const EngineConfig &settings)
+{
     const auto initial = [this, settings](const QString &path, QJsonValue fallback) {
         if (realtimeDraft_.contains(path))
             return realtimeDraft_.value(path).toObject();
-        QJsonValue wire = settings.engine.realtimeOptions;
+        QJsonValue wire = settings.realtimeOptions;
         for (const auto &part : path.split('/'))
             wire = wire.toObject().value(part);
         QJsonObject entry{{"enabled", !wire.isUndefined()}, {"value", wire.isUndefined() ? fallback : wire}};
@@ -240,8 +307,10 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
     const auto optional = [this, initial](QVBoxLayout *layout, const QString &title, const QString &path,
                                           QWidget *editor, QJsonValue fallback) {
         const auto entry = initial(path, fallback);
-        auto *toggle = preference(layout, title, QStringLiteral("关闭此项则不发送，使用服务端设置。"),
-                                  entry.value("enabled").toBool());
+        const QString help = path == "transcription/prompt"     ? "提供背景和术语，帮助引擎理解本次语音。"
+                             : path == "transcription/keywords" ? "每行输入一个词或短语，需引擎支持。"
+                                                                : "关闭此项则不发送，使用服务端设置。";
+        auto *toggle = preference(layout, title, help, entry.value("enabled").toBool());
         toggle->setObjectName(path + "/send");
         editor->setEnabled(toggle->isChecked());
         layout->addWidget(editor);
@@ -307,6 +376,7 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
         for (int i = 0; i < values.size(); ++i)
             combo->addItem(labels[i], values[i]);
         combo->setCurrentIndex(qMax(0, values.indexOf(selected)));
+        combo->setMaximumWidth(360);
         layout->addWidget(field(title, combo, this));
         connect(combo, &QComboBox::currentIndexChanged, this, [this, combo, key] {
             realtimeDraft_.insert(key, combo->currentData().toString());
@@ -314,8 +384,9 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
         });
         return combo;
     };
-    auto *vad = group(QStringLiteral("语音活动检测"));
-    const auto wireVad = settings.engine.realtimeOptions.value("turn_detection");
+    auto *vad = body(pages_, Audio);
+    section(vad, "语音活动检测");
+    const auto wireVad = settings.realtimeOptions.value("turn_detection");
     auto *vadMode = mode(vad, QStringLiteral("断句方式"), "__vad",
                          {"不发送 · 服务端设置", "音量断句", "语义断句", "关闭 · 手动提交"},
                          {"omit", "server_vad", "semantic_vad", "off"},
@@ -377,17 +448,58 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
     };
     showVad();
     connect(vadMode, &QComboBox::currentIndexChanged, this, showVad);
-    auto *recognition = group(QStringLiteral("识别选项"));
+    auto *recognition = body(pages_, Recognition);
+    section(recognition, "语言");
     auto *languageMode =
         mode(recognition, QStringLiteral("语言发送方式"), "__language", {"不发送", "单语言", "多语言 · 逗号分隔"},
-             {"omit", "single", "multiple"}, settings.engine.languageMode);
+             {"omit", "single", "multiple"}, settings.languageMode);
+    controls_.language = new QLineEdit(settings.language);
+    controls_.language->setPlaceholderText("留空使用服务端默认值");
+    controls_.language->setMaximumWidth(360);
+    recognition->addWidget(field("语言代码", controls_.language, this));
+    section(recognition, "转写输出");
     controls_.language->setEnabled(languageMode->currentData() != "omit");
     connect(languageMode, &QComboBox::currentIndexChanged, this,
             [this, languageMode] { controls_.language->setEnabled(languageMode->currentData() != "omit"); });
+    auto *prompts = body(pages_, Prompts);
+    const QString key = "transcription/soft_prompt";
+    const auto soft = initial(key, QStringLiteral("names"));
+    softToggle_ = preference(prompts, "软提示词", "通过 AHA 协议选择引擎中的命名提示，独立于下方的文本。",
+                             soft.value("enabled").toBool());
+    softToggle_->setObjectName(key + "/send");
+    softName_ = new IconComboBox;
+    softName_->setObjectName(key);
+    softName_->setAccessibleName("软提示词名称");
+    softName_->setEditable(true);
+    softName_->setInsertPolicy(QComboBox::NoInsert);
+    softName_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    softName_->setMinimumContentsLength(12);
+    softName_->addItem("names");
+    softName_->setEditText(soft.value("value").toString());
+    softName_->setFixedHeight(40);
+    softName_->setMaximumWidth(360);
+    prompts->addWidget(softName_);
+    softHelp_ = label({}, this, true);
+    prompts->addWidget(softHelp_);
+    connect(softToggle_, &QCheckBox::toggled, this, [this, key](bool enabled) {
+        auto entry = realtimeDraft_.value(key).toObject();
+        entry.insert("enabled", enabled);
+        realtimeDraft_.insert(key, entry);
+        updateSoftPrompt();
+        rebuildRealtimeOptions();
+    });
+    connect(softName_, &QComboBox::editTextChanged, this, [this, setValue, key](const QString &name) {
+        updateSoftPrompt();
+        setValue(key, name);
+    });
+    connect(controls_.enableAha, &QCheckBox::toggled, this, &SettingsWindow::updateSoftPrompt);
+    connect(controls_.address, &QComboBox::editTextChanged, this, &SettingsWindow::updateSoftPrompt);
+    divider(prompts);
     for (const auto &path : {QString("transcription/prompt"), QString("transcription/keywords")}) {
         auto *text = new QPlainTextEdit;
         text->setObjectName(path);
-        text->setFixedHeight(76);
+        text->setFixedHeight(104);
+        text->setTabChangesFocus(true);
         const auto entry = initial(path, path.endsWith("keywords") ? QJsonValue(QJsonArray{}) : QJsonValue(""));
         if (path.endsWith("keywords")) {
             QStringList words;
@@ -396,10 +508,10 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
             text->setPlainText(words.join('\n'));
         } else
             text->setPlainText(entry.value("value").toString());
-        const QString title =
-            path.endsWith("keywords") ? QStringLiteral("关键词 · 每行一个") : QStringLiteral("识别提示");
+        const QString title = path.endsWith("keywords") ? QStringLiteral("关键词") : QStringLiteral("识别提示");
+        text->setPlaceholderText(path.endsWith("keywords") ? "例如，项目名称、专有名词" : "输入背景、术语或上下文");
         text->setAccessibleName(title);
-        optional(recognition, title, path, text, "");
+        optional(prompts, title, path, text, "");
         connect(text, &QPlainTextEdit::textChanged, this, [text, path, setValue] {
             if (path.endsWith("keywords")) {
                 QJsonArray words;
@@ -420,8 +532,9 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
         realtimeDraft_.insert("logprobs", QJsonObject{{"enabled", enabled}, {"value", true}});
         rebuildRealtimeOptions();
     });
-    auto *noise = group(QStringLiteral("输入降噪"));
-    const auto wireNoise = settings.engine.realtimeOptions.value("noise_reduction");
+    auto *noise = vad;
+    section(noise, "输入降噪");
+    const auto wireNoise = settings.realtimeOptions.value("noise_reduction");
     auto *noiseMode = mode(noise, QStringLiteral("降噪方式"), "__noise",
                            {"不发送 · 服务端设置", "关闭", "近场 · 耳麦", "远场 · 会议麦克风"},
                            {"omit", "off", "near_field", "far_field"},
@@ -436,42 +549,28 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
     };
     showNoise();
     connect(noiseMode, &QComboBox::currentIndexChanged, this, showNoise);
-    auto *inspect = new QPushButton(QStringLiteral("查看请求与服务端有效配置"));
-    engine->addWidget(inspect);
-    connect(inspect, &QPushButton::clicked, this, [this] {
-        auto *dialog = new QDialog(this);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle(QStringLiteral("会话配置 · 最近一次连接"));
-        dialog->resize(600, 420);
-        auto *layout = new QVBoxLayout(dialog);
-        auto *text = new QPlainTextEdit(dialog);
-        text->setReadOnly(true);
-        text->setPlainText(QStringLiteral("请求配置\n%1\n服务端有效配置\n%2")
-                               .arg(QString::fromUtf8(QJsonDocument(requested_).toJson()),
-                                    QString::fromUtf8(QJsonDocument(effective_).toJson())));
-        layout->addWidget(text);
-        dialog->show();
-    });
-
-    auto *correction = page(tabs_, QStringLiteral("文本纠错"));
+}
+void SettingsWindow::buildPreferences(const AppSettings &settings)
+{
+    auto *correction = body(pages_, Correction);
     controls_.enableCorrection =
         preference(correction, QStringLiteral("启用文本纠错"), QStringLiteral("完成转写后，按轮次优化文字。"),
                    settings.correction.enabled);
     controls_.correctionUrl = new QLineEdit(settings.correction.responsesUrl);
-    correction->addWidget(field(QStringLiteral("Responses API 地址"), controls_.correctionUrl, shell));
-    auto *recovery = label(QStringLiteral("纠错超时、截断或请求失败时，会恢复识别原文并显示原因。"), shell, true);
-    recovery->setFont(uiFont(11));
+    correction->addWidget(field(QStringLiteral("Responses API 地址"), controls_.correctionUrl, this));
+    auto *recovery = label(QStringLiteral("纠错超时、截断或请求失败时，会恢复识别原文并显示原因。"), this, true);
+    recovery->setFont(uiFont(13));
     correction->addWidget(recovery);
 
-    auto *cache = page(tabs_, QStringLiteral("录音缓存"));
+    auto *cache = body(pages_, Cache);
     controls_.enableCache = preference(cache, QStringLiteral("启用录音缓存"),
                                        QStringLiteral("保存原始音频与 VAD 分段。"), settings.cache.enabled);
     controls_.enableCache->setObjectName("cacheEnabled");
     controls_.cacheDirectory = new QLineEdit(
         settings.cache.rootDirectory.isEmpty() ? AppSettings::defaultCacheDirectory() : settings.cache.rootDirectory);
     controls_.cacheDirectory->setObjectName("cacheDirectory");
-    controls_.cacheDirectory->setFixedHeight(32);
-    controls_.cacheDirectory->setFont(uiFont(12));
+    controls_.cacheDirectory->setFixedHeight(40);
+    controls_.cacheDirectory->setFont(uiFont(14));
     controls_.cacheDirectory->setCursorPosition(0);
     controls_.cacheDirectory->setToolTip(controls_.cacheDirectory->text());
     auto *directoryRow = new QWidget;
@@ -482,13 +581,13 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
     directoryRow->setFocusProxy(controls_.cacheDirectory);
     controls_.browse = new QToolButton(directoryRow);
     controls_.browse->setProperty("iconName", "folder");
-    controls_.browse->setFixedSize(32, 32);
+    controls_.browse->setFixedSize(40, 40);
     controls_.browse->setIconSize(QSize(16, 16));
     controls_.browse->setAccessibleName(QStringLiteral("选择录音缓存目录"));
     controls_.browse->setToolTip(QStringLiteral("选择录音缓存目录"));
     directoryLayout->addWidget(controls_.browse);
-    cache->addWidget(field(QStringLiteral("缓存目录"), directoryRow, shell));
-    cache->addWidget(label(QStringLiteral("请选择绝对路径；不存在的目录会自动创建。"), shell, true));
+    cache->addWidget(field(QStringLiteral("缓存目录"), directoryRow, this));
+    cache->addWidget(label(QStringLiteral("请选择绝对路径；不存在的目录会自动创建。"), this, true));
     connect(controls_.cacheDirectory, &QLineEdit::textChanged, controls_.cacheDirectory, &QWidget::setToolTip);
     connect(controls_.cacheDirectory, &QLineEdit::editingFinished, this,
             [this] { controls_.cacheDirectory->setCursorPosition(0); });
@@ -510,66 +609,38 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent) : Q
     durationLayout->addWidget(seconds);
     connect(controls_.sliceSeconds, &QSlider::valueChanged, this,
             [seconds](int value) { seconds->setText(QString::number(value) + QStringLiteral(" 秒")); });
-    cache->addWidget(field(QStringLiteral("原始录音切片时长 · 1–3600 秒"), duration, shell));
+    cache->addWidget(field(QStringLiteral("原始录音切片时长 · 1–3600 秒"), duration, this));
     controls_.sliceSeconds->setAccessibleName(QStringLiteral("原始录音切片时长，秒"));
-    auto *retention = label(QStringLiteral("缓存按会话分别保存，历史录音不会自动清理。"), shell, true);
-    retention->setFont(uiFont(11));
+    auto *retention = label(QStringLiteral("缓存按会话分别保存，历史录音不会自动清理。"), this, true);
+    retention->setFont(uiFont(13));
     cache->addWidget(retention);
 
-    auto *appearance = page(tabs_, QStringLiteral("外观"));
-    auto *alwaysOnTop = preference(appearance, QStringLiteral("始终置顶"),
-                                   QStringLiteral("让主窗口和设置窗口保持在其他窗口前面，立即生效。"),
-                                   settings.alwaysOnTop);
+    auto *appearance = body(pages_, Appearance);
+    auto *alwaysOnTop = preference(appearance, QStringLiteral("转写窗始终置顶"),
+                                   QStringLiteral("仅让转写窗和悬浮条保持在其他窗口前面。"), settings.alwaysOnTop);
     alwaysOnTop->setObjectName("alwaysOnTop");
     connect(alwaysOnTop, &QCheckBox::toggled, this, &SettingsWindow::alwaysOnTopChanged);
-    appearance->addWidget(label(QStringLiteral("界面主题"), shell));
-    auto *choices = new QHBoxLayout;
-    choices->setSpacing(16);
+    section(appearance, "界面主题");
+    choices_ = new QHBoxLayout;
+    choices_->setSpacing(16);
     auto *themeGroup = new QButtonGroup(this);
     themeGroup->setExclusive(true);
     for (const bool dark : {false, true}) {
-        auto *choice = new ThemeChoice(dark, shell);
-        choices->addWidget(choice, 1);
+        auto *choice = new ThemeChoice(dark, this);
+        choices_->addWidget(choice, 1);
         themeGroup->addButton(choice);
         connect(choice, &QPushButton::clicked, this, [this, dark] { emit themeSelected(dark ? "abyssus" : "vallum"); });
     }
-    appearance->addLayout(choices);
-    auto *immediate = label(QStringLiteral("主题立即生效；两套主题使用相同的布局和操作。"), shell, true);
-    immediate->setFont(uiFont(11));
+    appearance->addLayout(choices_);
+    auto *immediate = label(QStringLiteral("主题立即生效；两套主题使用相同的布局和操作。"), this, true);
+    immediate->setFont(uiFont(13));
     appearance->addWidget(immediate);
-    appearance->addWidget(label(QStringLiteral("展开窗适合查看完整转写，紧凑窗便于与其他应用并行使用。"), shell, true));
+    appearance->addWidget(label(QStringLiteral("展开窗适合查看完整转写，紧凑窗便于与其他应用并行使用。"), this, true));
 
+    section(appearance, "关于");
     appearance->addWidget(
-        label(QStringLiteral("版本信息 · aha-flow v%1").arg(QCoreApplication::applicationVersion()), shell, true));
-    auto *footer = new QWidget(shell);
-    footer->setObjectName("settingsFooter");
-    auto *footerLayout = new QVBoxLayout(footer);
-    footerLayout->setContentsMargins(0, 0, 0, 0);
-    footerLayout->setSpacing(0);
-    auto *divider = new QFrame(footer);
-    divider->setProperty("role", "divider");
-    divider->setFixedHeight(1);
-    footerLayout->addWidget(divider);
-    auto *actions = new QHBoxLayout;
-    actions->setContentsMargins(0, 0, 0, 0);
-    actions->addWidget(label(QStringLiteral("自动保存 · 识别配置下次开始时生效"), footer, true), 1);
-    auto *done = new QPushButton(QStringLiteral("完成"), footer);
-    done->setObjectName("settingsDone");
-    done->setFixedSize(72, 32);
-    done->setFont(uiFont(13, true));
-    done->setAccessibleName(QStringLiteral("完成设置"));
-    actions->addWidget(done);
-    footerLayout->addLayout(actions);
-    layout->addWidget(footer);
-    connect(done, &QPushButton::clicked, this, &QDialog::accept);
-    connect(tabs_, &QTabWidget::currentChanged, this, &SettingsWindow::scheduleFit);
-    for (int i = 0; i < tabs_->count(); ++i)
-        static_cast<QScrollArea *>(tabs_->widget(i))->widget()->installEventFilter(this);
-    controls_.modelsError->installEventFilter(this);
-    applyTheme(settings.theme);
-    fitToContents();
+        label(QStringLiteral("版本信息 · aha-flow v%1").arg(QCoreApplication::applicationVersion()), this, true));
 }
-
 void SettingsWindow::rebuildRealtimeOptions()
 {
     QJsonObject options, transcription, detection, noise;
@@ -614,42 +685,110 @@ void SettingsWindow::setSessionConfiguration(const QJsonObject &requested, const
     effective_ = effective;
 }
 
-void SettingsWindow::scheduleFit()
+void SettingsWindow::showConfiguration()
 {
-    if (fitPending_)
-        return;
-    fitPending_ = true;
-    QTimer::singleShot(0, this, [this] {
-        fitPending_ = false;
-        if (isVisible())
-            fitToContents();
-    });
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle("会话配置");
+    dialog->resize(QSize(720, 540).boundedTo(screen()->availableSize()));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *text = new QPlainTextEdit(dialog);
+    text->setReadOnly(true);
+    text->setAccessibleName("请求与服务端有效配置");
+    const auto describe = [](const QJsonObject &obj) {
+        return obj.isEmpty() ? QStringLiteral("暂无数据") : QString::fromUtf8(QJsonDocument(obj).toJson());
+    };
+    text->setPlainText(
+        QString("最近一次识别请求\n%1\n服务端有效配置\n%2").arg(describe(requested_), describe(effective_)));
+    layout->addWidget(text);
+    dialog->show();
+}
+
+void SettingsWindow::setRuntimeEngine(const QString &address)
+{
+    runtimeAddress_ = address;
+    updateSoftPrompt();
+}
+
+void SettingsWindow::updateSoftPrompt()
+{
+    EngineConfig config;
+    config.baseUrl = runtimeAddress_.isEmpty() ? controls_.address->currentText() : runtimeAddress_;
+    config.enableAha = controls_.enableAha->isChecked();
+    const bool available = config.usesAha();
+    softToggle_->setEnabled(available);
+    softName_->setEnabled(available && softToggle_->isChecked());
+    QString help;
+    if (!available) {
+        help = config.isOfficialOpenAi()      ? "官方 OpenAI 连接不发送软提示词。"
+               : config.modelsUrl().isEmpty() ? "请先填写有效的引擎地址。"
+                                              : "请先在「识别引擎」中开启 AHA 扩展协议。";
+    } else if (softToggle_->isChecked()) {
+        config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", softName_->currentText()}}}};
+        help = config.validationError();
+    }
+    if (help.isEmpty())
+        help = "选择人名示例 names，或输入引擎已加载的名称。";
+    softHelp_->setText(help);
+    softName_->setAccessibleDescription(help);
+}
+
+void SettingsWindow::showSaveStatus(QSettings::Status status)
+{
+    saveStatus_ = status;
+    retry_->setVisible(status != QSettings::NoError);
+    saveHint_->setText(status == QSettings::AccessError       ? "保存失败，请检查配置目录的写入权限。"
+                       : status == QSettings::FormatError     ? "保存失败，请检查配置文件格式。"
+                       : pages_->currentIndex() == Appearance ? "自动保存 · 外观立即生效"
+                                                              : "自动保存 · 下次开始识别时生效");
+}
+
+void SettingsWindow::updateLayout()
+{
+    const bool compact = width() < 880;
+    const int margin = compact ? 16 : 40;
+    sidebar_->setVisible(!compact);
+    pagePicker_->setVisible(compact);
+    title_->setVisible(!compact);
+    header_->setFixedHeight(compact ? 72 : 92);
+    header_->layout()->setContentsMargins(margin, compact ? 16 : 32, margin, compact ? 8 : 16);
+    for (int i = 0; i < pages_->count(); ++i) {
+        auto *scroll = static_cast<QScrollArea *>(pages_->widget(i));
+        scroll->widget()->layout()->setContentsMargins(margin, 8, margin, 32);
+    }
+    choices_->setDirection(width() < 520 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    footer_->layout()->setContentsMargins(margin, 12, margin, 12);
+    inspect_->setText(width() < 580 ? "详情" : "查看会话配置");
+    inspect_->setAccessibleName("查看会话配置");
+    showSaveStatus(saveStatus_);
 }
 
 void SettingsWindow::fitToContents()
 {
-    // Keep title, tabs and footer stable across tabs and validation messages.
-    // Only the active page scrolls; small screens constrain the outer height.
-    const QRect available = screen()->availableGeometry();
-    setFixedHeight(qMin(360, qFloor(available.height() * 0.85)));
-    if (isVisible())
-        move(qBound(available.left(), x(), qMax(available.left(), available.right() - width() + 1)),
-             qBound(available.top(), y(), qMax(available.top(), available.bottom() - height() + 1)));
+    if (isMaximized() || isMinimized())
+        return;
+    const auto available = screen()->availableGeometry();
+    const QSize limit(qMax(1, available.width() - 16), qMax(1, available.height() - 56));
+    setMinimumSize(QSize(400, 340).boundedTo(limit));
+    resize(size().boundedTo(limit));
+    if (isVisible() && !available.contains(frameGeometry()))
+        move(available.center() - rect().center());
 }
 
 void SettingsWindow::watchScreen(QScreen *screen)
 {
     disconnect(geometryConnection_);
     disconnect(dpiConnection_);
-    geometryConnection_ = connect(screen, &QScreen::availableGeometryChanged, this, &SettingsWindow::scheduleFit);
-    dpiConnection_ = connect(screen, &QScreen::logicalDotsPerInchChanged, this, &SettingsWindow::scheduleFit);
-    scheduleFit();
+    if (!screen)
+        return;
+    geometryConnection_ = connect(screen, &QScreen::availableGeometryChanged, this, &SettingsWindow::fitToContents);
+    dpiConnection_ = connect(screen, &QScreen::logicalDotsPerInchChanged, this, &SettingsWindow::fitToContents);
+    fitToContents();
 }
 
 void SettingsWindow::showEvent(QShowEvent *event)
 {
     QDialog::showEvent(event);
-    setFocus(Qt::OtherFocusReason);
     if (!screenConnected_) {
         connect(windowHandle(), &QWindow::screenChanged, this, &SettingsWindow::watchScreen);
         screenConnected_ = true;
@@ -657,6 +796,17 @@ void SettingsWindow::showEvent(QShowEvent *event)
     watchScreen(screen());
 }
 
+void SettingsWindow::hideEvent(QHideEvent *event)
+{
+    QDialog::hideEvent(event);
+    emit windowHidden(normalGeometry().isValid() ? normalGeometry().size() : size(), pages_->currentIndex());
+}
+
+void SettingsWindow::resizeEvent(QResizeEvent *event)
+{
+    QDialog::resizeEvent(event);
+    updateLayout();
+}
 void SettingsWindow::applyTheme(const QString &name)
 {
     const bool dark = name == "abyssus";
@@ -683,7 +833,6 @@ void SettingsWindow::applyTheme(const QString &name)
         if (!name.isEmpty())
             button->setIcon(uiIcon(name, dark));
     }
-    scheduleFit();
 }
 
 bool SettingsWindow::eventFilter(QObject *object, QEvent *event)
@@ -693,24 +842,6 @@ bool SettingsWindow::eventFilter(QObject *object, QEvent *event)
         event->ignore();
         return true;
     }
-    if (event->type() == QEvent::LayoutRequest ||
-        (object == controls_.modelsError && (event->type() == QEvent::Show || event->type() == QEvent::Hide)))
-        scheduleFit();
-    if (!object->property("settingsDragHandle").toBool())
-        return QDialog::eventFilter(object, event);
-    if (event->type() == QEvent::MouseButtonPress) {
-        auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->button() == Qt::LeftButton) {
-            dragStart_ = mouse->globalPosition().toPoint();
-            windowStart_ = pos();
-            dragging_ = !(windowHandle() && windowHandle()->startSystemMove());
-            return true;
-        }
-    } else if (event->type() == QEvent::MouseMove && dragging_) {
-        move(windowStart_ + static_cast<QMouseEvent *>(event)->globalPosition().toPoint() - dragStart_);
-        return true;
-    } else if (event->type() == QEvent::MouseButtonRelease)
-        dragging_ = false;
-    return false;
+    return QDialog::eventFilter(object, event);
 }
 } // namespace aha
