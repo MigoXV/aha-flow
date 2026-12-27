@@ -144,6 +144,8 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
 void SettingsWindow::buildShell()
 {
     auto *outer = new QHBoxLayout(this);
+    // fitToContents sets the screen-aware minimum. The desktop rail is hidden on narrow screens.
+    outer->setSizeConstraint(QLayout::SetNoConstraint);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     auto *rail = new QScrollArea;
@@ -251,6 +253,7 @@ void SettingsWindow::buildShell()
     actions->setSpacing(12);
     saveHint_ = label({}, footer_, true);
     actions->addWidget(saveHint_, 1);
+    saveHint_->setObjectName("saveStatus");
     retry_ = action("重试保存", "retrySave");
     actions->addWidget(retry_);
     connect(retry_, &QPushButton::clicked, this, &SettingsWindow::retrySave);
@@ -359,6 +362,7 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
         vertical->setSpacing(0);
         auto *horizontal = new QHBoxLayout;
         horizontal->setContentsMargins(0, 0, 0, 0);
+        horizontal->setSpacing(12);
         vertical->addLayout(horizontal);
         auto *slider = new QSlider(Qt::Horizontal, row);
         slider->setObjectName(path);
@@ -444,15 +448,17 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
         slider->setMinimumHeight(32);
         slider->setValue(qMax(0, values.indexOf(initial(path, fallback).value("value").toString())));
         auto *current = label(labels[slider->value()], row);
-        current->setMinimumWidth(44);
+        current->setFixedWidth(44);
+        horizontal->setSpacing(12);
         horizontal->addWidget(slider, 1);
         horizontal->addWidget(current);
         vertical->addLayout(horizontal);
         auto *ticks = new QHBoxLayout;
+        ticks->setContentsMargins(0, 0, current->width() + horizontal->spacing(), 0);
         for (int i = 0; i < labels.size(); ++i) {
-            auto *tick = label(labels[i], row, true);
-            tick->setAlignment(i == 0 ? Qt::AlignLeft : i == labels.size() - 1 ? Qt::AlignRight : Qt::AlignCenter);
-            ticks->addWidget(tick, 1);
+            if (i)
+                ticks->addStretch();
+            ticks->addWidget(label(labels[i], row, true));
         }
         vertical->addLayout(ticks);
         slider->installEventFilter(this);
@@ -655,7 +661,7 @@ void SettingsWindow::buildPreferences(const AppSettings &settings)
         connect(choice, &QPushButton::clicked, this, [this, dark] { emit themeSelected(dark ? "abyssus" : "vallum"); });
     }
     appearance->addLayout(choices_);
-    auto *immediate = label(QStringLiteral("主题立即生效；两套主题使用相同的布局和操作。"), this, true);
+    auto *immediate = label(QStringLiteral("主题立即生效，转写窗和设置中心会同步切换。"), this, true);
     immediate->setFont(uiFont(13));
     appearance->addWidget(immediate);
     appearance->addWidget(label(QStringLiteral("展开窗适合查看完整转写，紧凑窗便于与其他应用并行使用。"), this, true));
@@ -836,10 +842,13 @@ void SettingsWindow::showSaveStatus(QSettings::Status status)
 {
     saveStatus_ = status;
     retry_->setVisible(status != QSettings::NoError);
-    saveHint_->setText(status == QSettings::AccessError       ? "保存失败，请检查配置目录的写入权限。"
-                       : status == QSettings::FormatError     ? "保存失败，请检查配置文件格式。"
-                       : pages_->currentIndex() == Appearance ? "自动保存 · 外观立即生效"
-                                                              : "自动保存 · 下次开始识别时生效");
+    const QString message = status == QSettings::AccessError       ? "保存失败，请检查配置目录的写入权限。"
+                            : status == QSettings::FormatError     ? "保存失败，请检查配置文件格式。"
+                            : pages_->currentIndex() == Appearance ? "自动保存 · 外观立即生效"
+                                                                   : "自动保存 · 下次开始识别时生效";
+    saveHint_->setText(width() < 520 && status != QSettings::NoError ? QStringLiteral("保存失败") : message);
+    saveHint_->setToolTip(message);
+    saveHint_->setAccessibleDescription(message);
 }
 
 void SettingsWindow::updateLayout()

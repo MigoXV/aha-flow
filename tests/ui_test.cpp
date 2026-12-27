@@ -721,6 +721,29 @@ class UiTest final : public QObject
         QCOMPARE(restored.findChild<QStackedWidget *>("settingsPages")->currentIndex(), 2);
         QCOMPARE(restored.findChild<QComboBox *>("transcription/soft_prompt")->currentText(), "team");
     }
+    void settingsSaveFailure()
+    {
+        aha::SettingsWindow dialog(aha::AppSettings{});
+        dialog.resize(400, 400);
+        dialog.show();
+        auto *retry = dialog.findChild<QPushButton *>("retrySave");
+        auto *hint = dialog.findChild<QLabel *>("saveStatus");
+        QVERIFY(!retry->isVisible());
+        QSignalSpy attempts(&dialog, &aha::SettingsWindow::retrySave);
+        for (const auto error : {QSettings::AccessError, QSettings::FormatError}) {
+            dialog.showSaveStatus(error);
+            QTRY_VERIFY(retry->isVisible());
+            QCoreApplication::processEvents();
+            QCOMPARE(dialog.width(), 400);
+            QVERIFY(hint->text().contains("保存失败"));
+            QVERIFY(hint->height() >= hint->heightForWidth(hint->width()));
+            retry->click();
+            dialog.showSaveStatus(QSettings::NoError);
+            QVERIFY(!retry->isVisible());
+            QVERIFY(hint->text().contains("自动保存"));
+        }
+        QCOMPARE(attempts.count(), 2);
+    }
     void settingsPageLayouts()
     {
         const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
@@ -1063,7 +1086,7 @@ class UiTest final : public QObject
   private:
     static void verifySettingsGeometry(QDialog *dialog)
     {
-        QVERIFY(dialog->width() > 480);
+        QVERIFY(dialog->width() >= qMin(1040, dialog->screen()->availableSize().width() - 16));
         QVERIFY(dialog->width() <= dialog->screen()->availableSize().width());
         QVERIFY(dialog->height() <= dialog->screen()->availableSize().height());
         auto *footer = dialog->findChild<QWidget *>("settingsFooter");

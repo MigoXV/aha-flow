@@ -201,6 +201,10 @@ QString themeStyleSheet(bool dark)
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         QLabel#statusDetail { border-left: 1px solid @danger; padding-left: 8px; }
     )");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    css += QStringLiteral("QDialog#settingsDialog QLineEdit, QDialog#settingsDialog QPlainTextEdit "
+                          "{ placeholder-text-color: @secondary; }");
+#endif
     const QList<QPair<QString, QString>> values{{"@bg", t.background.name()},
                                                 {"@border", t.border.name()},
                                                 {"@strongBorder", t.strongBorder.name()},
