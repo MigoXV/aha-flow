@@ -127,6 +127,40 @@ class RealtimeTest final : public QObject
         qInfo().noquote() << (manual ? "manual" : "server_vad") << "final transcript:" << finalText;
         client.stop();
     }
+    void softPromptIsAhaOnly()
+    {
+        aha::EngineConfig config;
+        const auto transcription = [&] {
+            return aha::sessionUpdate(config)["session"].toObject()["audio"].toObject()["input"]
+                .toObject()["transcription"].toObject();
+        };
+        QVERIFY(!transcription().contains("soft_prompt"));
+        const QString prompt = "<soft-prompt original>\n陈宁、MANAS";
+        config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", "names"}, {"prompt", prompt}}}};
+        QVERIFY(config.usesAha());
+        QVERIFY(config.validationError().isEmpty());
+        QCOMPARE(transcription()["soft_prompt"].toString(), "names");
+        QCOMPARE(transcription()["prompt"].toString(), prompt);
+        config.enableAha = false;
+        QVERIFY(!transcription().contains("soft_prompt"));
+        QCOMPARE(transcription()["prompt"].toString(), prompt);
+        config.enableAha = true;
+        config.baseUrl = "wss://API.OPENAI.COM/v1";
+        QVERIFY(!config.usesAha());
+        QVERIFY(!transcription().contains("soft_prompt"));
+        config.baseUrl = "ws://127.0.0.1:1";
+        for (QString invalid : {"", "two words", "a　b", "<names>", "a\nb"}) {
+            config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", invalid}}}};
+            aha::RealtimeClient client;
+            QSignalSpy rejected(&client, &aha::RealtimeClient::failed);
+            client.start(config);
+            QCOMPARE(rejected.size(), 1);
+            QVERIFY(rejected.first().first().toString().contains("软提示词"));
+            config.enableAha = false;
+            QVERIFY(config.validationError().isEmpty());
+            config.enableAha = true;
+        }
+    }
     void optionalFieldsAndModelIndependence()
     {
         aha::EngineConfig config;

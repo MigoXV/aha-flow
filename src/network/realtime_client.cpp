@@ -109,8 +109,9 @@ void RealtimeClient::start(const EngineConfig &config)
     stopping_ = ready_ = false;
     emit configurationChanged(requestedConfiguration(), {});
     const QUrl url = config.realtimeUrl();
-    if (url.isEmpty()) {
-        fail(QStringLiteral("无效的引擎地址"));
+    const auto invalid = config.validationError();
+    if (!invalid.isEmpty()) {
+        fail(invalid);
         return;
     }
     try {

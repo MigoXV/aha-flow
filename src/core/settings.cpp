@@ -63,10 +63,9 @@ void AppSettings::save(QSettings &store) const
 
 QString AppSettings::validate() const
 {
-    if (engine.modelsUrl().isEmpty())
-        return QStringLiteral("请输入有效的 HTTP/HTTPS 服务基地址。");
-    if (engine.model.trimmed().isEmpty())
-        return QStringLiteral("请选择转写模型。");
+    const auto error = engine.validationError();
+    if (!error.isEmpty())
+        return error;
     if (cache.enabled &&
         (!QDir::isAbsolutePath(cache.rootDirectory) || cache.rawSliceSeconds < 1 || cache.rawSliceSeconds > 3600))
         return QStringLiteral("缓存目录必须是绝对路径，切片时长应为 1–3600 秒。");

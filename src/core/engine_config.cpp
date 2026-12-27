@@ -32,6 +32,26 @@ bool EngineConfig::isOfficialOpenAi() const
 {
     return modelsUrl().host().compare(QStringLiteral("api.openai.com"), Qt::CaseInsensitive) == 0;
 }
+bool EngineConfig::usesAha() const
+{
+    return enableAha && !modelsUrl().isEmpty() && !isOfficialOpenAi();
+}
+
+QString EngineConfig::validationError() const
+{
+    if (modelsUrl().isEmpty())
+        return QStringLiteral("请输入有效的 HTTP/HTTPS 服务基地址。");
+    if (model.trimmed().isEmpty())
+        return QStringLiteral("请选择转写模型。");
+    const auto name = realtimeOptions.value("transcription").toObject().value("soft_prompt");
+    if (usesAha() && !name.isUndefined()) {
+        static const QRegularExpression invalid(QStringLiteral("[\\s<>]"), QRegularExpression::UseUnicodePropertiesOption);
+        if (name.toString().isEmpty() || name.toString().contains(invalid))
+            return QStringLiteral("请输入软提示词名称，不能包含空白或尖括号。");
+    }
+    return {};
+}
+
 QStringList EngineConfig::transcriptionModels(const QStringList &models) const
 {
     if (!isOfficialOpenAi())
@@ -61,7 +81,7 @@ QUrl EngineConfig::realtimeUrl() const
     url.setScheme(url.scheme() == QStringLiteral("https") ? QStringLiteral("wss") : QStringLiteral("ws"));
     QUrlQuery query;
     query.addQueryItem(QStringLiteral("intent"), QStringLiteral("transcription"));
-    if (enableAha && url.host().compare(QStringLiteral("api.openai.com"), Qt::CaseInsensitive) != 0) {
+    if (usesAha()) {
         query.addQueryItem(QStringLiteral("x_aha"), QStringLiteral("v1"));
     }
     url.setQuery(query);
