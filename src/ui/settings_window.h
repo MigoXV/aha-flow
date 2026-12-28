@@ -62,7 +62,7 @@ class SettingsWindow final : public QDialog
     void buildShell();
     void updateFrame();
     void toggleMaximized();
-    QWidget *titleBar_;
+    QWidget *shell_, *titleBar_;
     std::optional<QPoint> dragStart_;
     QToolButton *maximize_;
     QList<QWidget *> grips_;

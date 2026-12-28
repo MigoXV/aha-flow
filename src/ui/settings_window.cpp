@@ -171,6 +171,7 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
     setObjectName("settingsDialog");
     setWindowTitle(QStringLiteral("aha-flow 设置"));
     setAttribute(Qt::WA_QuitOnClose, false);
+    setAttribute(Qt::WA_TranslucentBackground);
     setFont(uiFont());
     buildShell();
     buildEngine(settings);
@@ -201,7 +202,13 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
 
 void SettingsWindow::buildShell()
 {
-    auto *outer = new QHBoxLayout(this);
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSizeConstraint(QLayout::SetNoConstraint);
+    shell_ = new QFrame(this);
+    shell_->setObjectName("settingsShell");
+    root->addWidget(shell_);
+    auto *outer = new QHBoxLayout(shell_);
     // fitToContents sets the screen-aware minimum. The desktop rail is hidden on narrow screens.
     outer->setSizeConstraint(QLayout::SetNoConstraint);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -1041,7 +1048,7 @@ void SettingsWindow::updateFrame()
     maximize_->setAccessibleName(description);
     maximize_->setToolTip(description);
     maximize_->update();
-    // Keep the resize targets above child widgets without painting an outer border.
+    // Keep transparent resize targets above the frame and its contents.
     constexpr int edge = 4, corner = 9;
     for (auto *grip : grips_) {
         grip->setVisible(!isMaximized());
@@ -1065,8 +1072,11 @@ void SettingsWindow::updateFrame()
 void SettingsWindow::changeEvent(QEvent *event)
 {
     QDialog::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange)
+    if (event->type() == QEvent::WindowStateChange) {
+        shell_->setStyleSheet(isMaximized() ? QStringLiteral("QFrame#settingsShell { border: 0; border-radius: 0; }")
+                                             : QString());
         updateFrame();
+    }
 }
 
 void SettingsWindow::resizeEvent(QResizeEvent *event)

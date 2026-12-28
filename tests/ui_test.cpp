@@ -72,7 +72,10 @@ class UiTest final : public QObject
             const auto image = dialog.grab().toImage();
             for (auto point : {image.rect().topLeft(), image.rect().topRight(), image.rect().bottomLeft(),
                                image.rect().bottomRight()})
-                QCOMPARE(image.pixelColor(point), aha::theme(dark).background);
+                QCOMPARE(image.pixelColor(point).alpha(), 0);
+            const int x = image.width() / 2;
+            QCOMPARE(image.pixelColor(x, 0), aha::theme(dark).border);
+            QCOMPARE(image.pixelColor(x, qRound(4 * image.devicePixelRatio())), aha::theme(dark).background);
         }
         const auto corner = Qt::BottomEdge | Qt::RightEdge;
         auto *grip = dialog.childAt(dialog.rect().bottomRight());
@@ -81,10 +84,12 @@ class UiTest final : public QObject
         maximize->click();
         QTRY_VERIFY(dialog.isMaximized());
         QVERIFY(!grip->isVisible());
+        QCOMPARE(dialog.grab().toImage().pixelColor(0, 0), aha::theme(false).background);
         QCOMPARE(maximize->accessibleName(), QString("还原"));
         QTest::mouseDClick(bar, Qt::LeftButton);
         QTRY_VERIFY(!dialog.isMaximized());
         QVERIFY(grip->isVisible());
+        QCOMPARE(dialog.grab().toImage().pixelColor(0, 0).alpha(), 0);
         QCOMPARE(maximize->accessibleName(), QString("最大化"));
         minimize->click();
         QTRY_VERIFY(dialog.isMinimized());
