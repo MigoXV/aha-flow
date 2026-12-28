@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
   cancel-in-progress: true
 
 jobs:
@@ -154,3 +154,73 @@ jobs:
           name: aha-flow-windows-x64
           path: build/windows/aha-flow-*.zip
           if-no-files-found: error
+
+  wheels:
+    needs: [linux, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: windows-2022
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: aha-flow-${{ matrix.platform }}-x64
+          path: archive
+      - name: Build and check wheel
+        shell: bash
+        run: |
+          python -m pip install wheel==0.45.1 twine
+          python packaging/build_wheel.py archive/aha-flow-* "$GITHUB_RUN_NUMBER"
+          python -m twine check --strict dist/*.whl
+          python -m venv smoke
+      - name: Test installed Linux launcher
+        if: runner.os == 'Linux'
+        run: |
+          smoke/bin/python -m pip install --no-index dist/*.whl
+          smoke/bin/aha-flow --version
+          QT_QPA_PLATFORM=offscreen timeout 20 smoke/bin/aha-flow --smoke-test
+      - name: Test installed Windows launcher
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for %%f in (dist\*.whl) do smoke\Scripts\python.exe -m pip install --no-index "%%f" || exit /b 1
+          call smoke\Scripts\aha-flow.cmd --smoke-test
+          exit /b %errorlevel%
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.platform }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: wheels
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'MigoXV/aha-flow'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - name: Require both platform wheels
+        run: |
+          test -f dist/*-manylinux_2_39_x86_64.whl
+          test -f dist/*-win_amd64.whl
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

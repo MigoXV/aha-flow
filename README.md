@@ -297,3 +297,28 @@ cpack
 ```
 
 Windows 在 `build/windows` 执行 `cpack -C Release -G ZIP`。项目已经初始化 Git；设置 GitHub remote 后推送即可触发工作流。
+
+## PyPI 自动发布
+
+`main` 每次收到推送时，GitHub Actions 都会构建并验证 Linux 和 Windows 便携包，再用同一批产物生成两个 wheel。两个平台都通过安装和启动检查后才发布到正式 PyPI。分支推送、拉取请求和手动运行只做验证。发布任务不检出代码，只有该任务具有 OIDC 身份令牌权限。
+
+首次合并前，维护者需要在 [PyPI 待创建项目的可信发布者设置](https://pypi.org/manage/account/publishing/) 中添加 GitHub 发布者。若已拥有同名项目，改在该项目的 Publishing 页面添加。填写以下字段。
+
+| 字段 | 值 |
+| --- | --- |
+| PyPI Project Name | `aha-flow` |
+| Owner | `MigoXV` |
+| Repository name | `aha-flow` |
+| Workflow name | `ci.yml` |
+| Environment name | `pypi` |
+
+建议在 GitHub 仓库的 Settings → Environments 中将 `pypi` 的部署分支限制为 `main`。无需保存 PyPI 密码或长期令牌。首次发布成功后即可在虚拟环境中执行以下命令。
+
+```bash
+python -m pip install --upgrade aha-flow
+aha-flow
+```
+
+支持 Ubuntu 24.04 x86_64 和 Windows x64。pip 安装的是原生应用和随包运行库。请保留启动命令旁的 `aha_flow_runtime` 目录。卸载使用 `python -m pip uninstall aha-flow`。
+
+PyPI 版本采用 CMake 项目版本加 `.post<工作流运行编号>`，例如 `0.3.3.post62`。程序自身仍显示 `0.3.3`。同一次运行重试时会跳过已上传文件。若首次发布因授权失败，请完成绑定后在原来的 `main` 推送记录中重新运行失败任务。
