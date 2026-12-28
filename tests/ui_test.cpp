@@ -57,6 +57,42 @@ class UiTest final : public QObject
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsDirectory_.path());
         QApplication::setFont(aha::uiFont());
     }
+    void settingsWindowFrame()
+    {
+        aha::SettingsWindow dialog(aha::AppSettings{});
+        QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
+        dialog.show();
+        auto *bar = dialog.findChild<QWidget *>("settingsTitleBar");
+        auto *maximize = dialog.findChild<QToolButton *>("settingsMaximize");
+        auto *minimize = dialog.findChild<QToolButton *>("settingsMinimize");
+        auto *close = dialog.findChild<QToolButton *>("settingsClose");
+        QVERIFY(bar && maximize && minimize && close);
+        for (bool dark : {true, false}) {
+            dialog.applyTheme(dark ? "abyssus" : "vallum");
+            const auto image = dialog.grab().toImage();
+            for (auto point : {image.rect().topLeft(), image.rect().topRight(), image.rect().bottomLeft(),
+                               image.rect().bottomRight()})
+                QCOMPARE(image.pixelColor(point), aha::theme(dark).background);
+        }
+        const auto corner = Qt::BottomEdge | Qt::RightEdge;
+        auto *grip = dialog.childAt(dialog.rect().bottomRight());
+        QVERIFY(grip);
+        QCOMPARE(grip->property("resizeEdge").toInt(), int(corner));
+        maximize->click();
+        QTRY_VERIFY(dialog.isMaximized());
+        QVERIFY(!grip->isVisible());
+        QCOMPARE(maximize->accessibleName(), QString("还原"));
+        QTest::mouseDClick(bar, Qt::LeftButton);
+        QTRY_VERIFY(!dialog.isMaximized());
+        QVERIFY(grip->isVisible());
+        QCOMPARE(maximize->accessibleName(), QString("最大化"));
+        minimize->click();
+        QTRY_VERIFY(dialog.isMinimized());
+        dialog.showNormal();
+        close->click();
+        QTRY_VERIFY(!dialog.isVisible());
+    }
+
     void alwaysOnTopAppliesAndPersists()
     {
         aha::AppSettings settings;

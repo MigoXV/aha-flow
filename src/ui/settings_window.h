@@ -2,6 +2,7 @@
 
 #include "core/settings.h"
 #include <QDialog>
+#include <optional>
 
 class QBoxLayout;
 class QCheckBox;
@@ -54,10 +55,17 @@ class SettingsWindow final : public QDialog
     bool eventFilter(QObject *object, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
   private:
     void buildShell();
+    void updateFrame();
+    void toggleMaximized();
+    QWidget *titleBar_;
+    std::optional<QPoint> dragStart_;
+    QToolButton *maximize_;
+    QList<QWidget *> grips_;
     void buildEngine(const AppSettings &settings);
     void buildRecognition(const EngineConfig &engine);
     void buildPreferences(const AppSettings &settings);

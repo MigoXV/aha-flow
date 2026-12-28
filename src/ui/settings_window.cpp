@@ -3,6 +3,7 @@
 #include "network/realtime_client.h"
 #include "ui/widgets.h"
 
+#include <QApplication>
 #include <QButtonGroup>
 #include <QCoreApplication>
 #include <QCheckBox>
@@ -14,6 +15,7 @@
 #include <QHideEvent>
 #include <QScrollArea>
 #include <QPainter>
+#include <QMouseEvent>
 #include <QSvgRenderer>
 #include <QScreen>
 #include <QShowEvent>
@@ -31,6 +33,43 @@ namespace aha
 {
 namespace
 {
+class WindowButton final : public QToolButton
+{
+  public:
+    enum Action { Minimize, Maximize, Close };
+    WindowButton(Action action, const QString &name, const QString &description) : action_(action)
+    {
+        setObjectName(name);
+        setAccessibleName(description);
+        setToolTip(description);
+        setFixedSize(40, 32);
+        setFocusPolicy(Qt::TabFocus);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QToolButton::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(width() / 2., height() / 2.);
+        painter.setPen(QPen(palette().buttonText().color(), 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        if (action_ == Minimize)
+            painter.drawLine(-5, 0, 5, 0);
+        else if (action_ == Close) {
+            painter.drawLine(-5, -5, 5, 5);
+            painter.drawLine(5, -5, -5, 5);
+        } else if (window()->isMaximized()) {
+            painter.drawRect(-6, -3, 9, 9);
+            painter.drawPolyline(QPolygon({{-3, -3}, {-3, -6}, {6, -6}, {6, 3}, {3, 3}}));
+        } else
+            painter.drawRect(-5, -5, 10, 10);
+    }
+
+  private:
+    Action action_;
+};
+
 QLabel *label(const QString &text, QWidget *parent, bool caption = false)
 {
     auto *l = new QLabel(text, parent);
@@ -125,8 +164,8 @@ QVBoxLayout *body(QStackedWidget *pages, Page page)
 } // namespace
 
 SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
-    : QDialog(parent, Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
-                          Qt::WindowCloseButtonHint),
+    : QDialog(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
+                          Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint),
       realtimeDraft_(settings.engine.realtimeDraft)
 {
     setObjectName("settingsDialog");
@@ -137,6 +176,15 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
     buildEngine(settings);
     buildRecognition(settings.engine);
     buildPreferences(settings);
+    for (Qt::Edges edges :
+         QList<Qt::Edges>{Qt::LeftEdge, Qt::RightEdge, Qt::TopEdge, Qt::BottomEdge, Qt::TopEdge | Qt::LeftEdge,
+                          Qt::TopEdge | Qt::RightEdge, Qt::BottomEdge | Qt::LeftEdge, Qt::BottomEdge | Qt::RightEdge}) {
+        auto *grip = new QWidget(this);
+        grip->setProperty("resizeEdge", int(edges));
+        grip->installEventFilter(this);
+        grips_.append(grip);
+    }
+    updateFrame();
     connect(this, &SettingsWindow::realtimeChanged, this, &SettingsWindow::resetVerification);
     connect(controls_.models, &QComboBox::currentTextChanged, this, &SettingsWindow::resetVerification);
     connect(controls_.address, &QComboBox::editTextChanged, this, &SettingsWindow::resetVerification);
@@ -193,6 +241,25 @@ void SettingsWindow::buildShell()
     auto *main = new QVBoxLayout;
     main->setSpacing(0);
     outer->addLayout(main, 1);
+    titleBar_ = new QWidget;
+    titleBar_->setObjectName("settingsTitleBar");
+    titleBar_->setFixedHeight(36);
+    titleBar_->installEventFilter(this);
+    auto *bar = new QHBoxLayout(titleBar_);
+    bar->setContentsMargins(0, 4, 4, 0);
+    bar->setSpacing(0);
+    bar->addStretch();
+    auto *minimize = new WindowButton(WindowButton::Minimize, "settingsMinimize", "最小化");
+    maximize_ = new WindowButton(WindowButton::Maximize, "settingsMaximize", "最大化");
+    auto *closeButton = new WindowButton(WindowButton::Close, "settingsClose", "关闭设置");
+    bar->addWidget(minimize);
+    bar->addWidget(maximize_);
+    bar->addWidget(closeButton);
+    main->addWidget(titleBar_);
+    connect(minimize, &QToolButton::clicked, this, &QWidget::showMinimized);
+    connect(maximize_, &QToolButton::clicked, this, &SettingsWindow::toggleMaximized);
+    connect(closeButton, &QToolButton::clicked, this, &QWidget::close);
+
     header_ = new QWidget;
     auto *heading = new QHBoxLayout(header_);
     heading->setSpacing(8);
@@ -286,6 +353,9 @@ void SettingsWindow::buildShell()
         updateLayout();
     });
     QWidget::setTabOrder(buttons->button(Appearance), pagePicker_);
+    QWidget::setTabOrder(done, minimize);
+    QWidget::setTabOrder(minimize, maximize_);
+    QWidget::setTabOrder(maximize_, closeButton);
 }
 
 void SettingsWindow::buildEngine(const AppSettings &settings)
@@ -904,8 +974,8 @@ void SettingsWindow::updateLayout()
     sidebar_->setVisible(!compact);
     pagePicker_->setVisible(compact);
     title_->setVisible(!compact);
-    header_->setFixedHeight(compact ? 72 : 92);
-    header_->layout()->setContentsMargins(margin, compact ? 16 : 32, margin, compact ? 8 : 16);
+    header_->setFixedHeight(compact ? 60 : 68);
+    header_->layout()->setContentsMargins(margin, 8, margin, compact ? 8 : 16);
     for (int i = 0; i < pages_->count(); ++i) {
         auto *scroll = static_cast<QScrollArea *>(pages_->widget(i));
         scroll->widget()->layout()->setContentsMargins(margin, 8, margin, 32);
@@ -946,21 +1016,63 @@ void SettingsWindow::showEvent(QShowEvent *event)
     if (!screenConnected_) {
         connect(windowHandle(), &QWindow::screenChanged, this, &SettingsWindow::watchScreen);
         screenConnected_ = true;
+        watchScreen(screen());
     }
-    watchScreen(screen());
 }
 
 void SettingsWindow::hideEvent(QHideEvent *event)
 {
     QDialog::hideEvent(event);
+    if (isMinimized() && event->spontaneous())
+        return;
     if (probe_)
         resetVerification();
     emit windowHidden(normalGeometry().isValid() ? normalGeometry().size() : size(), pages_->currentIndex());
 }
 
+void SettingsWindow::toggleMaximized()
+{
+    setWindowState(windowState() ^ Qt::WindowMaximized);
+}
+
+void SettingsWindow::updateFrame()
+{
+    const QString description = isMaximized() ? "还原" : "最大化";
+    maximize_->setAccessibleName(description);
+    maximize_->setToolTip(description);
+    maximize_->update();
+    // Keep the resize targets above child widgets without painting an outer border.
+    constexpr int edge = 4, corner = 9;
+    for (auto *grip : grips_) {
+        grip->setVisible(!isMaximized());
+        const Qt::Edges edges(grip->property("resizeEdge").toInt());
+        const bool left = edges.testFlag(Qt::LeftEdge), top = edges.testFlag(Qt::TopEdge);
+        const bool side = left || edges.testFlag(Qt::RightEdge);
+        const bool end = top || edges.testFlag(Qt::BottomEdge);
+        if (side && end) {
+            grip->setCursor(left == top ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
+            grip->setGeometry(left ? 0 : width() - corner, top ? 0 : height() - corner, corner, corner);
+        } else if (side) {
+            grip->setCursor(Qt::SizeHorCursor);
+            grip->setGeometry(left ? 0 : width() - edge, corner, edge, height() - 2 * corner);
+        } else {
+            grip->setCursor(Qt::SizeVerCursor);
+            grip->setGeometry(corner, top ? 0 : height() - edge, width() - 2 * corner, edge);
+        }
+    }
+}
+
+void SettingsWindow::changeEvent(QEvent *event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange)
+        updateFrame();
+}
+
 void SettingsWindow::resizeEvent(QResizeEvent *event)
 {
     QDialog::resizeEvent(event);
+    updateFrame();
     updateLayout();
 }
 void SettingsWindow::applyTheme(const QString &name)
@@ -993,6 +1105,32 @@ void SettingsWindow::applyTheme(const QString &name)
 
 bool SettingsWindow::eventFilter(QObject *object, QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonDblClick && object == titleBar_ &&
+        static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+        toggleMaximized();
+        return true;
+    }
+    if (object == titleBar_ && event->type() == QEvent::MouseButtonRelease)
+        dragStart_.reset();
+    if (dragStart_ && object == titleBar_ && event->type() == QEvent::MouseMove && windowHandle()) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->buttons().testFlag(Qt::LeftButton) &&
+            (mouse->position().toPoint() - *dragStart_).manhattanLength() >= QApplication::startDragDistance()) {
+            dragStart_.reset();
+            return windowHandle()->startSystemMove();
+        }
+    }
+    if (event->type() == QEvent::MouseButtonPress && windowHandle() &&
+        static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+        if (object == titleBar_) {
+            // Starting a native drag on press can swallow the second click on X11.
+            dragStart_ = static_cast<QMouseEvent *>(event)->position().toPoint();
+            return true;
+        }
+        const auto edge = object->property("resizeEdge");
+        if (edge.isValid() && !isMaximized())
+            return windowHandle()->startSystemResize(Qt::Edges(edge.toInt()));
+    }
     if (event->type() == QEvent::Wheel && qobject_cast<QSlider *>(object) &&
         !static_cast<QWidget *>(object)->hasFocus()) {
         event->ignore();
