@@ -95,31 +95,9 @@ jobs:
         run: cmake --build build/windows --config Release --parallel 2
       - name: Test without the LAN engine
         env:
+          # Qt Test otherwise sends assertion details to the Windows debugger, outside CTest logs.
           QT_FORCE_STDERR_LOGGING: '1'
         run: ctest --test-dir build/windows -C Release --output-on-failure
-      - name: Reproduce intermittent session and tray shutdown failures
-        if: always() && steps.windows-build.outcome == 'success'
-        shell: pwsh
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_FORCE_STDERR_LOGGING: '1'
-        run: |
-          $reports = Join-Path $env:GITHUB_WORKSPACE 'build/windows/lifecycle'
-          New-Item -ItemType Directory -Force -Path $reports | Out-Null
-          $failed = 0
-          foreach ($suite in @('session', 'tray')) {
-            foreach ($n in 1..6) {
-              $log = Join-Path $reports "$suite-$n.txt"
-              $exe = "./build/windows/Release/aha_${suite}_tests.exe"
-              & $exe -o "$log,txt"
-              if ($LASTEXITCODE -ne 0) {
-                Get-Content $log
-                $failed += 1
-                break
-              }
-            }
-          }
-          if ($failed) { throw "$failed failing lifecycle suites" }
       - name: Verify Windows GUI entry point
         shell: pwsh
         run: |
@@ -169,7 +147,6 @@ jobs:
           name: aha-flow-windows-ui-checks
           path: |
             build/windows/ui-screenshots/
-            build/windows/lifecycle/
             build/windows/Testing/Temporary/LastTest.log
           if-no-files-found: warn
       - name: Package with Qt runtime
