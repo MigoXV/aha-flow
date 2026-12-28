@@ -23,6 +23,7 @@
 #include <QPlainTextEdit>
 #include <QStackedWidget>
 #include <QToolButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -57,16 +58,25 @@ QWidget *field(const QString &name, QWidget *control, QWidget *parent)
     return group;
 }
 
-QCheckBox *preference(QVBoxLayout *layout, const QString &name, const QString &help, bool checked)
+QCheckBox *preference(QVBoxLayout *layout, const QString &name, const QString &help, bool checked, bool prompt = false)
 {
     auto *row = new QWidget;
     auto *horizontal = new QHBoxLayout(row);
-    horizontal->setContentsMargins(0, 0, 0, 0);
+    const int padding = prompt ? 12 : 0;
+    horizontal->setContentsMargins(0, padding, 0, padding);
     horizontal->setSpacing(12);
     auto *copy = new QVBoxLayout;
     copy->setSpacing(4);
-    copy->addWidget(label(name, row));
-    copy->addWidget(label(help, row, true));
+    auto *heading = label(name, row);
+    auto *detail = label(help, row, true);
+    if (prompt) {
+        auto font = uiFont(16);
+        font.setWeight(QFont::DemiBold);
+        heading->setFont(font);
+        detail->setFont(uiFont(14));
+    }
+    copy->addWidget(heading);
+    copy->addWidget(detail);
     horizontal->addLayout(copy, 1);
     auto *toggle = new ToggleSwitch(name, row);
     toggle->setChecked(checked);
@@ -187,7 +197,9 @@ void SettingsWindow::buildShell()
     auto *heading = new QHBoxLayout(header_);
     heading->setSpacing(8);
     title_ = label(titles.first(), header_);
-    title_->setFont(uiFont(28, true));
+    auto titleFont = uiFont(25);
+    titleFont.setWeight(QFont::DemiBold);
+    title_->setFont(titleFont);
     title_->setObjectName("pageTitle");
     title_->setMinimumHeight(44);
     title_->setWordWrap(false);
@@ -221,6 +233,7 @@ void SettingsWindow::buildShell()
         if (i == Engine || i == Correction || i == Appearance) {
             nav->addSpacing(i == Engine ? 28 : 20);
             auto *group = label(i == Engine ? "语音识别" : i == Correction ? "处理与存储" : "应用", menu, true);
+            group->setFont(uiFont(12));
             group->setContentsMargins(12, 0, 0, 4);
             nav->addWidget(group);
         }
@@ -332,13 +345,29 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
     const auto optional = [this, initial](QVBoxLayout *layout, const QString &title, const QString &path,
                                           QWidget *editor, QJsonValue fallback) {
         const auto entry = initial(path, fallback);
-        const QString help = path == "transcription/prompt"     ? "提供背景和术语，帮助引擎理解本次语音。"
-                             : path == "transcription/keywords" ? "每行输入一个词或短语，需引擎支持。"
+        const QString help = path == "transcription/prompt"     ? "补充对话背景和专业术语，帮助引擎理解语音。"
+                             : path == "transcription/keywords" ? "每行填写一个词或短语，需引擎支持。"
                                                                 : "关闭此项则不发送，使用服务端设置。";
-        auto *toggle = preference(layout, title, help, entry.value("enabled").toBool());
+        const bool prompt = layout == body(pages_, Prompts);
+        auto *toggle = preference(layout, title, help, entry.value("enabled").toBool(), prompt);
         toggle->setObjectName(path + "/send");
         editor->setEnabled(toggle->isChecked());
         layout->addWidget(editor);
+        if (prompt) {
+            editor->setVisible(toggle->isChecked());
+            auto *scroll = static_cast<QScrollArea *>(pages_->widget(Prompts));
+            connect(toggle, &QCheckBox::toggled, editor, [editor, scroll](bool enabled) {
+                editor->setVisible(enabled);
+                if (enabled)
+                    QTimer::singleShot(0, editor, [editor, scroll] {
+                        if (editor->isVisible()) {
+                            // QPlainTextEdit exposes the caret to ensureWidgetVisible. Reveal the whole field.
+                            const int center = editor->mapTo(scroll->widget(), editor->rect().center()).y();
+                            scroll->ensureVisible(0, center, 0, editor->height() / 2 + 16);
+                        }
+                    });
+            });
+        }
         connect(toggle, &QCheckBox::toggled, this, [this, path, editor](bool enabled) {
             editor->setEnabled(enabled);
             auto entry = realtimeDraft_.value(path).toObject();
@@ -492,8 +521,8 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
     auto *prompts = body(pages_, Prompts);
     const QString key = "transcription/soft_prompt";
     const auto soft = initial(key, QStringLiteral("names"));
-    softToggle_ = preference(prompts, "软提示词", "通过 AHA 协议选择引擎中的命名提示，独立于下方的文本。",
-                             soft.value("enabled").toBool());
+    softToggle_ = preference(prompts, "软提示词", "使用 AHA 引擎已加载的提示词，帮助识别特定人名或术语。",
+                             soft.value("enabled").toBool(), true);
     softToggle_->setObjectName(key + "/send");
     softName_ = new IconComboBox;
     softName_->setObjectName(key);
@@ -505,8 +534,20 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
     softName_->addItem("names");
     softName_->setEditText(soft.value("value").toString());
     softName_->setFixedHeight(40);
-    softName_->setMaximumWidth(360);
-    prompts->addWidget(softName_);
+    softName_->setMaximumWidth(252);
+    softName_->lineEdit()->setPlaceholderText("选择或输入名称");
+    softField_ = new QWidget;
+    auto *nameRow = new QHBoxLayout(softField_);
+    nameRow->setContentsMargins(0, 0, 0, 16);
+    nameRow->setSpacing(20);
+    auto *nameLabel = label("提示词名称", softField_, true);
+    nameLabel->setFont(uiFont(14));
+    nameLabel->setWordWrap(false);
+    nameLabel->setBuddy(softName_);
+    nameRow->addWidget(nameLabel);
+    nameRow->addWidget(softName_, 1);
+    nameRow->addStretch();
+    prompts->addWidget(softField_);
     softHelp_ = label({}, this, true);
     softHelp_->setObjectName("softPromptHelp");
     prompts->addWidget(softHelp_);
@@ -523,11 +564,11 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
     });
     connect(controls_.enableAha, &QCheckBox::toggled, this, &SettingsWindow::updateSoftPrompt);
     connect(controls_.address, &QComboBox::editTextChanged, this, &SettingsWindow::updateSoftPrompt);
-    divider(prompts);
     for (const auto &path : {QString("transcription/prompt"), QString("transcription/keywords")}) {
+        divider(prompts);
         auto *text = new QPlainTextEdit;
         text->setObjectName(path);
-        text->setFixedHeight(104);
+        text->setFixedHeight(80);
         text->setTabChangesFocus(true);
         const auto entry = initial(path, path.endsWith("keywords") ? QJsonValue(QJsonArray{}) : QJsonValue(""));
         if (path.endsWith("keywords")) {
@@ -764,6 +805,7 @@ void SettingsWindow::finishVerification(const QString &error)
                                                         : "引擎拒绝了软提示词，请检查名称和 AHA 支持情况。";
             setVerificationMessage("验证失败 · " + hint);
             softHelp_->setText(hint);
+            softHelp_->show();
             softName_->setAccessibleDescription(hint);
         } else {
             const QString detail = error.section('\n', -1).left(80);
@@ -822,7 +864,9 @@ void SettingsWindow::updateSoftPrompt()
     config.enableAha = controls_.enableAha->isChecked();
     const bool available = config.usesAha();
     softToggle_->setEnabled(available);
-    softName_->setEnabled(available && softToggle_->isChecked());
+    const bool editing = available && softToggle_->isChecked();
+    softName_->setEnabled(editing);
+    softField_->setVisible(editing);
     QString help;
     if (!available) {
         help = config.isOfficialOpenAi()      ? "官方 OpenAI 连接不发送软提示词。"
@@ -832,10 +876,9 @@ void SettingsWindow::updateSoftPrompt()
         config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", softName_->currentText()}}}};
         help = config.validationError();
     }
-    if (help.isEmpty())
-        help = "选择人名示例 names，或输入引擎已加载的名称。";
     softHelp_->setText(help);
-    softName_->setAccessibleDescription(help);
+    softHelp_->setVisible(!help.isEmpty());
+    softName_->setAccessibleDescription(help.isEmpty() ? QStringLiteral("选择 names 或输入引擎已加载的名称。") : help);
 }
 
 void SettingsWindow::showSaveStatus(QSettings::Status status)

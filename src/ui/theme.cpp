@@ -171,13 +171,27 @@ QString themeStyleSheet(bool dark)
         QMenu::item:disabled { color: @secondary; }
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
         QDialog#settingsDialog { background: @bg; }
-        QScrollArea#rail { background: @rail; border-right: 1px solid @border; }
+        QScrollArea#rail { background: @bg; border-right: 1px solid @border; }
         QLabel#verificationResult { background: @subtle; color: @text; }
         QWidget#settingsFooter { border-top: 1px solid @border; }
         QDialog#settingsDialog QPushButton { border-radius: 8px; padding: 0 16px; }
-        QDialog#settingsDialog QComboBox, QDialog#settingsDialog QLineEdit,
-        QDialog#settingsDialog QPlainTextEdit { border-radius: 6px; }
-        QDialog#settingsDialog QPlainTextEdit { padding: 8px; }
+        QDialog#settingsDialog QPushButton#verifyConfig,
+        QDialog#settingsDialog QPushButton#refreshModels { background: transparent; }
+        QDialog#settingsDialog QPushButton#verifyConfig:hover,
+        QDialog#settingsDialog QPushButton#refreshModels:hover { background: @hover; }
+        QStackedWidget#settingsPages QComboBox, QStackedWidget#settingsPages QLineEdit {
+            background: transparent; padding-left: 0; border: none; border-radius: 0;
+            border-bottom: 1px solid @strongBorder;
+        }
+        QStackedWidget#settingsPages QComboBox:hover, QStackedWidget#settingsPages QLineEdit:hover {
+            border-bottom-color: @secondary;
+        }
+        QStackedWidget#settingsPages QComboBox:focus, QStackedWidget#settingsPages QLineEdit:focus {
+            border-bottom: 2px solid @focus;
+        }
+        QStackedWidget#settingsPages QComboBox QLineEdit { border: none; padding: 0; }
+        QStackedWidget#settingsPages QPlainTextEdit { background: transparent; padding: 10px; border-radius: 6px; }
+        QComboBox#pagePicker { border-radius: 6px; }
         QDialog#settingsDialog QPushButton#navItem {
             background: transparent; text-align: left; padding-left: 12px;
             border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 6px;
@@ -211,7 +225,6 @@ QString themeStyleSheet(bool dark)
                                                 {"@text", t.text.name()},
                                                 {"@secondary", t.secondaryText.name()},
                                                 {"@selected", t.selected.name()},
-                                                {"@rail", t.secondaryBackground.name()},
                                                 {"@hover", t.hover.name()},
                                                 {"@surface", t.surface.name()},
                                                 {"@subtle", t.subtle.name()},

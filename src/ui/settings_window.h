@@ -76,7 +76,7 @@ class SettingsWindow final : public QDialog
     QJsonObject realtimeDraft_, requested_, effective_;
     SettingsControls controls_{};
     QStackedWidget *pages_;
-    QWidget *sidebar_, *header_, *footer_;
+    QWidget *sidebar_, *header_, *footer_, *softField_;
     QComboBox *pagePicker_, *softName_;
     QCheckBox *softToggle_;
     QLabel *title_, *softHelp_, *saveHint_;

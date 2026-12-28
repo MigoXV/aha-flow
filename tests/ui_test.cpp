@@ -693,9 +693,11 @@ class UiTest final : public QObject
         auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
         QVERIFY(!toggle->isChecked());
         QVERIFY(!name->isEnabled());
+        QVERIFY(!name->isVisible());
         QCOMPARE(name->currentText(), "names");
         toggle->click();
         QVERIFY(name->isEnabled());
+        QVERIFY(name->isVisible());
         name->setEditText("team");
         QSettings store;
         auto load = [&] { return aha::AppSettings::load(store); };
@@ -703,6 +705,8 @@ class UiTest final : public QObject
         dialog->controls().enableAha->click();
         QVERIFY(!toggle->isEnabled());
         QVERIFY(!name->isEnabled());
+        QVERIFY(!name->isVisible());
+        QVERIFY(dialog->findChild<QLabel *>("softPromptHelp")->isVisible());
         dialog->controls().enableAha->click();
         window.setRuntimeOverrides("https://api.openai.com", {}, false, false);
         QVERIFY(!name->isEnabled());
@@ -720,6 +724,41 @@ class UiTest final : public QObject
         aha::SettingsWindow restored(saved);
         QCOMPARE(restored.findChild<QStackedWidget *>("settingsPages")->currentIndex(), 2);
         QCOMPARE(restored.findChild<QComboBox *>("transcription/soft_prompt")->currentText(), "team");
+    }
+    void promptEditorsCollapseWithoutLosingDrafts()
+    {
+        aha::AppSettings settings;
+        settings.settingsPage = 2;
+        aha::SettingsWindow dialog(settings);
+        QSignalSpy changes(&dialog, &aha::SettingsWindow::realtimeChanged);
+        dialog.show();
+        dialog.resize(420, 520);
+        for (const QString &field : {QString("prompt"), QString("keywords")}) {
+            const auto path = "transcription/" + field;
+            auto *editor = dialog.findChild<QPlainTextEdit *>(path);
+            auto *toggle = dialog.findChild<QCheckBox *>(path + "/send");
+            QVERIFY(editor && toggle);
+            QVERIFY(!editor->isVisible());
+            toggle->click();
+            QVERIFY(editor->isVisible());
+            editor->setPlainText("语音识别\nQt");
+            const auto sent = changes.last()[0].toJsonObject().value("transcription").toObject().value(field);
+            QVERIFY(!sent.isUndefined());
+            toggle->click();
+            QVERIFY(!editor->isVisible());
+            QVERIFY(!changes.last()[0].toJsonObject().value("transcription").toObject().contains(field));
+            QCOMPARE(changes.last()[1].toJsonObject().value(path).toObject().value("value"), sent);
+            toggle->click();
+            QCOMPARE(editor->toPlainText(), QStringLiteral("语音识别\nQt"));
+            QCOMPARE(changes.last()[0].toJsonObject().value("transcription").toObject().value(field), sent);
+        }
+        auto *pages = dialog.findChild<QStackedWidget *>("settingsPages");
+        auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
+        QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+        QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        auto *keywords = dialog.findChild<QPlainTextEdit *>("transcription/keywords");
+        QTRY_VERIFY(scroll->viewport()->rect().contains(
+            QRect(keywords->mapTo(scroll->viewport(), QPoint()), keywords->size())));
     }
     void settingsSaveFailure()
     {
