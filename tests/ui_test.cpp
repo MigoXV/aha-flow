@@ -1067,6 +1067,27 @@ class UiTest final : public QObject
         QCOMPARE(text->document()->firstBlock().blockFormat().topMargin(), 0.0);
         QCOMPARE(text->document()->toPlainText(), QStringLiteral("这是已确认的文字。"));
     }
+    void toggleTracksHaveRoundEnds()
+    {
+        aha::initializeUiResources();
+        aha::ToggleSwitch toggle("测试开关", nullptr);
+        QCOMPARE(toggle.size(), QSize(40, 32));
+        for (bool dark : {false, true}) {
+            toggle.setProperty("dark", dark);
+            for (bool on : {false, true}) {
+                toggle.setChecked(on);
+                QImage image(toggle.size(), QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                toggle.render(&image, {}, {}, QWidget::DrawChildren);
+                // The 32 × 16 track is inset by 4 × 8 inside the click target.
+                for (int x : {5, 34}) {
+                    QCOMPARE(qAlpha(image.pixel(x, 9)), 0);
+                    QCOMPARE(qAlpha(image.pixel(x, 22)), 0);
+                    QCOMPARE(qAlpha(image.pixel(x, 16)), 255);
+                }
+            }
+        }
+    }
     void bundledIconsRenderWithoutOptionalPlugins()
     {
         aha::initializeUiResources();

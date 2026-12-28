@@ -212,7 +212,7 @@ void ToggleSwitch::paintEvent(QPaintEvent *)
     if (hasFocus()) {
         painter.setPen(QPen(theme(dark).focus, 1.5));
         painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(QRectF(1, 1, 38, 30), 3, 3);
+        painter.drawRoundedRect(QRectF(1, 5, 38, 22), 11, 11);
     }
 }
 
