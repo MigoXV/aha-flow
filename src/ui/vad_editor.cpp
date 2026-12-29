@@ -1,12 +1,11 @@
 #include "vad_editor.h"
 #include "theme.h"
 #include "widgets.h"
+#include <QBoxLayout>
 #include <QDialog>
 #include <QDoubleSpinBox>
-#include <QGridLayout>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
 #include <QScreen>
 #include <QScrollArea>
 #include <QSlider>
@@ -228,7 +227,7 @@ class VadChart final : public QWidget
         }
     }
 };
-VadEditor::VadEditor(QWidget *parent, bool enlarged) : QWidget(parent), enlarged_(enlarged)
+VadEditor::VadEditor(QWidget *parent, bool enlarged) : QWidget(parent)
 {
     setObjectName("vadEditor");
     auto *layout = new QVBoxLayout(this);

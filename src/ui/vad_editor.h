@@ -46,6 +46,6 @@ class VadEditor final : public QWidget
     std::array<QPushButton *, 6> names_;
     QTimer animation_;
     QElapsedTimer clock_;
-    bool enlarged_, editing_ = false;
+    bool editing_ = false;
 };
 } // namespace aha

@@ -197,8 +197,6 @@ QVBoxLayout *foldout(QVBoxLayout *parent, const QString &title, const char *id, 
         container->setVisible(expanded);
         arrow->setText(expanded ? "⌃" : "⌄");
     };
-    button->setStyleSheet("QPushButton,QPushButton:checked {text-align:left; padding:0; "
-                          "background:transparent;border:none;border-top:1px solid palette(mid);border-radius:0;}");
     update(open);
     QObject::connect(button, &QPushButton::toggled, container, update);
     return layout;

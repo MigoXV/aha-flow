@@ -122,7 +122,6 @@ QPalette themePalette(bool dark)
     const auto &t = theme(dark);
     QPalette p;
     p.setColor(QPalette::Window, t.background);
-    p.setColor(QPalette::Mid, t.border);
     p.setColor(QPalette::WindowText, t.text);
     p.setColor(QPalette::Base, t.surface);
     p.setColor(QPalette::AlternateBase, t.secondaryBackground);
@@ -226,6 +225,13 @@ QString themeStyleSheet(bool dark)
             background: @selected; border-color: transparent; font-weight: 600;
         }
         QDialog#settingsDialog QPushButton#navItem:focus { border-color: @focus; }
+        QDialog#settingsDialog QPushButton#noiseModes, QDialog#settingsDialog QPushButton#otherModes {
+            text-align:left; padding:0; background:transparent; border:none; border-top:1px solid @border;
+            border-radius:0;
+        }
+        QDialog#settingsDialog QPushButton#noiseModes:focus, QDialog#settingsDialog QPushButton#otherModes:focus {
+            border-top-color:@focus;
+        }
         QToolButton#adapterRemove:enabled { color: @danger; }
         QToolButton#adapterInfo { color: @strongAccent; }
         QToolButton#adapterRemove:disabled, QToolButton#adapterReplace:disabled { color: @secondary; }
