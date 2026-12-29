@@ -127,6 +127,40 @@ class RealtimeTest final : public QObject
         qInfo().noquote() << (manual ? "manual" : "server_vad") << "final transcript:" << finalText;
         client.stop();
     }
+    void softPromptIsAhaOnly()
+    {
+        aha::EngineConfig config;
+        const auto transcription = [&] {
+            return aha::sessionUpdate(config)["session"].toObject()["audio"].toObject()["input"]
+                .toObject()["transcription"].toObject();
+        };
+        QVERIFY(!transcription().contains("soft_prompt"));
+        const QString prompt = "<soft-prompt original>\n陈宁、MANAS";
+        config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", "names"}, {"prompt", prompt}}}};
+        QVERIFY(config.usesAha());
+        QVERIFY(config.validationError().isEmpty());
+        QCOMPARE(transcription()["soft_prompt"].toString(), "names");
+        QCOMPARE(transcription()["prompt"].toString(), prompt);
+        config.enableAha = false;
+        QVERIFY(!transcription().contains("soft_prompt"));
+        QCOMPARE(transcription()["prompt"].toString(), prompt);
+        config.enableAha = true;
+        config.baseUrl = "wss://API.OPENAI.COM/v1";
+        QVERIFY(!config.usesAha());
+        QVERIFY(!transcription().contains("soft_prompt"));
+        config.baseUrl = "ws://127.0.0.1:1";
+        for (QString invalid : {"", "two words", "a　b", "<names>", "a\nb"}) {
+            config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", invalid}}}};
+            aha::RealtimeClient client;
+            QSignalSpy rejected(&client, &aha::RealtimeClient::failed);
+            client.start(config);
+            QCOMPARE(rejected.size(), 1);
+            QVERIFY(rejected.first().first().toString().contains("软提示词"));
+            config.enableAha = false;
+            QVERIFY(config.validationError().isEmpty());
+            config.enableAha = true;
+        }
+    }
     void optionalFieldsAndModelIndependence()
     {
         aha::EngineConfig config;
@@ -218,6 +252,42 @@ class RealtimeTest final : public QObject
         QTRY_COMPARE(ready.size(), 2);
         QVERIFY(!client.hasPending());
         client.stop();
+    }
+    void automaticSpeechFollowedBySilence()
+    {
+        QWebSocketServer server("test", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QWebSocketServer::newConnection, &server, [&] {
+            auto *peer = server.nextPendingConnection();
+            connect(peer, &QWebSocket::textMessageReceived, peer, [peer](const QString &text) {
+                const auto event = QJsonDocument::fromJson(text.toUtf8()).object();
+                if (event["type"] == "session.update") {
+                    send(peer, {{"type", "session.updated"}, {"session", event["session"]}});
+                    send(peer, {{"type", "input_audio_buffer.committed"}, {"item_id", "1"}});
+                    send(peer, {{"type", "conversation.item.input_audio_transcription.completed"},
+                                {"item_id", "1"}, {"transcript", "一"}});
+                } else if (event["type"] == "input_audio_buffer.commit") {
+                    send(peer, {{"type", "error"},
+                                {"error", QJsonObject{{"event_id", event["event_id"]},
+                                                      {"code", "input_audio_buffer_commit_no_speech"}}}});
+                }
+            });
+            send(peer, {{"type", "session.created"}});
+        });
+        aha::EngineConfig config;
+        config.baseUrl = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        for (bool finishing : {true, false}) {
+            aha::RealtimeClient client;
+            QSignalSpy events(&client, &aha::RealtimeClient::protocolEvent), errors(&client, &aha::RealtimeClient::failed);
+            client.start(config);
+            QTRY_COMPARE(events.count(), 4);
+            client.sendPcm(QByteArray(4800, '\0'));
+            QVERIFY(client.commit(finishing));
+            QTRY_COMPARE(events.count(), 5);
+            QCOMPARE(errors.count(), finishing ? 0 : 1);
+            if (finishing)
+                QVERIFY(!client.hasPending());
+        }
     }
     void rejectedParameterCanBeRemoved()
     {

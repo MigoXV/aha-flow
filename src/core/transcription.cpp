@@ -83,6 +83,9 @@ QJsonObject sessionUpdate(const EngineConfig &config)
 {
     QJsonObject input = config.realtimeOptions;
     QJsonObject transcription = input.take("transcription").toObject();
+    // Apply the runtime endpoint override before allowing AHA-only fields on the wire.
+    if (!config.usesAha())
+        transcription.remove("soft_prompt");
     transcription.insert("model", config.model);
     if (config.languageMode != "omit" && !config.language.trimmed().isEmpty()) {
         if (config.languageMode == "multiple") {
