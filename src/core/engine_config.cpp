@@ -56,6 +56,8 @@ QString EngineConfig::validationError() const
     if (usesAha() && !post.isUndefined() && !post.isNull()) {
         if (!post.isObject() || detection.value("type") != "server_vad")
             return "FireRedVAD 需要服务端断句";
+        if (realtimeOptions.value("noise_reduction").isObject())
+            return "使用 FireRedVAD 时，请将输入降噪设为跟随服务端或关闭。";
         const auto error = VadPostProcessing::validate(post.toObject());
         if (!error.isEmpty())
             return error;

@@ -47,6 +47,10 @@ class VadTest : public QObject
         QCOMPARE(d["post_processing"].toObject(), data);
         QVERIFY(!d.contains("threshold"));
         cfg.realtimeOptions["turn_detection"] = d;
+        cfg.realtimeOptions["noise_reduction"] = QJsonObject{{"type", "near_field"}};
+        QVERIFY(cfg.validationError().contains("降噪"));
+        cfg.realtimeOptions["noise_reduction"] = QJsonValue::Null;
+        QVERIFY(cfg.validationError().isEmpty());
         cfg.enableAha = false;
         QVERIFY(!input().contains("turn_detection"));
         cfg.enableAha = true;

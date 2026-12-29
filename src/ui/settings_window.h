@@ -106,7 +106,7 @@ class SettingsWindow final : public QDialog
     AdapterPanel *adapters_;
     QPushButton *reloadAdapters_, *addAdapter_;
     QCheckBox *softToggle_;
-    QLabel *title_, *softHelp_, *saveHint_;
+    QLabel *title_, *softHelp_, *saveHint_, *noiseWarning_;
     QPushButton *retry_, *inspect_;
     QBoxLayout *choices_;
     QString runtimeAddress_;

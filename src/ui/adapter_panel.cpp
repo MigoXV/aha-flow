@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QScreen>
 #include <QToolButton>
+#include <QTextOption>
 #include <QVBoxLayout>
 
 namespace aha
@@ -106,8 +107,11 @@ class AdapterCard final : public QPushButton
             text(width() - 51, 38, 43, "已选用", t.strongAccent, 12);
         p.setFont(uiFont(12));
         p.setPen(t.text);
-        p.drawText(QRect(12, 62, width() - 24, 48), Qt::TextWordWrap | Qt::TextWrapAnywhere | Qt::AlignTop,
-                   item_.details.isEmpty() ? item_.model : item_.details.left(180).simplified());
+        // Let Qt keep punctuation next to the preceding word, including Chinese full stops.
+        QTextOption wrap;
+        wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        p.drawText(QRectF(12, 62, width() - 24, 44),
+                   item_.details.isEmpty() ? item_.model : item_.details.left(180).simplified(), wrap);
     }
 
   private:

@@ -348,7 +348,11 @@ class UiTest final : public QObject
             QVERIFY(apply->isEnabled());
             QVERIFY(spy.isEmpty());
             auto *noise = d.findChild<QComboBox *>("__noise");
+            noise->setCurrentIndex(noise->findData("near_field"));
+            QVERIFY(!apply->isEnabled());
+            QVERIFY(d.findChild<QLabel *>("noiseWarning")->isVisible());
             noise->setCurrentIndex(noise->findData("off"));
+            QVERIFY(apply->isEnabled());
             pages->setCurrentIndex(1);
             d.findChild<QCheckBox *>("logprobs/send")->click();
             QCOMPARE(spy.size(), 1);
@@ -789,6 +793,15 @@ class UiTest final : public QObject
         QCOMPARE(requests, 5);
         QVERIFY(!hasAudio);
         QVERIFY(!window.session()->active());
+    }
+    void migrateSettingsTab()
+    {
+        QSettings store(settingsDirectory_.filePath("old.ini"), QSettings::IniFormat);
+        store.setValue("ui/settingsPage", 3);
+        auto config = aha::AppSettings::load(store);
+        QCOMPARE(config.settingsPage, 4);
+        config.save(store);
+        QCOMPARE(aha::AppSettings::load(store).settingsPage, 4);
     }
     void adapterLibrary()
     {

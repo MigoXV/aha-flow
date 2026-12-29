@@ -182,9 +182,20 @@ QVBoxLayout *foldout(QVBoxLayout *parent, const QString &title, const char *id, 
     layout->setContentsMargins(0, 0, 0, 0);
     parent->addWidget(button);
     parent->addWidget(container);
+    auto *row = new QHBoxLayout(button);
+    row->setContentsMargins(0, 0, 6, 0);
+    auto *summary = label("", button, true);
+    summary->setObjectName(QString(id) + "Summary");
+    summary->setAttribute(Qt::WA_TransparentForMouseEvents);
+    summary->setWordWrap(false);
+    row->addStretch();
+    row->addWidget(summary);
+    auto *arrow = label("", button, true);
+    arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+    row->addWidget(arrow);
     auto update = [=](bool expanded) {
         container->setVisible(expanded);
-        button->setText(title + (expanded ? "   ⌃" : "   ⌄"));
+        arrow->setText(expanded ? "⌃" : "⌄");
     };
     button->setStyleSheet("QPushButton,QPushButton:checked {text-align:left; padding:0; "
                           "background:transparent;border:none;border-top:1px solid palette(mid);border-radius:0;}");
@@ -758,6 +769,9 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
         rebuildRealtimeOptions();
     });
     auto *noise = foldout(vad, "输入降噪", "noiseModes", settings.realtimeOptions.contains("noise_reduction"));
+    noiseWarning_ = label("使用 FireRedVAD 时，请将输入降噪设为跟随服务端或关闭。", this, true);
+    noiseWarning_->setObjectName("noiseWarning");
+    vad->addWidget(noiseWarning_);
     const auto wireNoise = settings.realtimeOptions.value("noise_reduction");
     auto *noiseMode = mode(noise, QStringLiteral("降噪方式"), "__noise",
                            {"不发送 · 服务端设置", "关闭", "近场 · 耳麦", "远场 · 会议麦克风"},
@@ -938,9 +952,19 @@ void SettingsWindow::refreshAudio()
     config.baseUrl = runtimeAddress_.isEmpty() ? controls_.address->currentText() : runtimeAddress_;
     config.enableAha = controls_.enableAha->isChecked();
     vadEditor_->setAvailable(config.usesAha());
+    auto *vad = findChild<QComboBox *>("__vad");
+    auto *noise = findChild<QComboBox *>("__noise");
+    const auto summary = [](const QComboBox *box) {
+        return box->currentData() == "omit" ? QStringLiteral("跟随服务端") : box->currentText().section(" · ", 0, 0);
+    };
+    findChild<QLabel *>("otherModesSummary")->setText(summary(vad));
+    findChild<QLabel *>("noiseModesSummary")->setText(summary(noise));
+    const bool conflict = custom && (noise->currentData() == "near_field" || noise->currentData() == "far_field");
+    noiseWarning_->setVisible(conflict);
     undo_->setEnabled(audioDirty());
-    apply_->setEnabled(audioDirty() && (!custom || (config.usesAha() &&
-                                                    VadPostProcessing::validate(vadEditor_->parameters()).isEmpty())));
+    apply_->setEnabled(
+        audioDirty() && !conflict &&
+        (!custom || (config.usesAha() && VadPostProcessing::validate(vadEditor_->parameters()).isEmpty())));
 }
 bool SettingsWindow::audioDirty() const
 {
