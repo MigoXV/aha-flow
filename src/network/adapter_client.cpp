@@ -64,6 +64,7 @@ QString AdapterUpload::validationError() const
 }
 void AdapterClient::cancel()
 {
+    network_.clearConnectionCache();
     if (auto *reply = active_.data()) {
         active_.clear();
         reply->abort();

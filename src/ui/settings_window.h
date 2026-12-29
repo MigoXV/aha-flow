@@ -18,6 +18,7 @@ namespace aha
 {
 class RealtimeClient;
 class VadEditor;
+class AdapterPanel;
 struct SettingsControls {
     QComboBox *address, *models;
     QLineEdit *language, *apiKey, *correctionUrl, *cacheDirectory;
@@ -42,7 +43,8 @@ class SettingsWindow final : public QDialog
     void resetVerification();
     bool confirmClose();
     void done(int result) override;
-    void setRuntimeEngine(const QString &address);
+    void markUnloaded(const QString &id);
+    void setEffectiveEngine(const EngineConfig &engine);
     void showSaveStatus(QSettings::Status status);
     void setSessionConfiguration(const QJsonObject &requested, const QJsonObject &effective);
   signals:
@@ -98,7 +100,10 @@ class SettingsWindow final : public QDialog
     SettingsControls controls_{};
     QStackedWidget *pages_;
     QWidget *sidebar_, *header_, *footer_, *softField_;
-    QComboBox *pagePicker_, *softName_;
+    QComboBox *pagePicker_;
+    QLineEdit *softName_;
+    AdapterPanel *adapters_;
+    QPushButton *reloadAdapters_, *addAdapter_;
     QCheckBox *softToggle_;
     QLabel *title_, *softHelp_, *saveHint_;
     QPushButton *retry_, *inspect_;

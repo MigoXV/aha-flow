@@ -204,6 +204,12 @@ QString themeStyleSheet(bool dark)
             background: @selected; border-color: transparent; font-weight: 600;
         }
         QDialog#settingsDialog QPushButton#navItem:focus { border-color: @focus; }
+        QToolButton#adapterRemove:enabled { color: @danger; }
+        QToolButton#adapterInfo { color: @strongAccent; }
+        QToolButton#adapterRemove:disabled, QToolButton#adapterReplace:disabled { color: @secondary; }
+        QDialog#settingsDialog QPushButton#refreshAdapters { background: transparent; border: 0; padding: 0 8px; }
+        QDialog#settingsDialog QPushButton#addAdapter:disabled { background: @subtle; color: @secondary; }
+        QDialog#settingsDialog QPushButton#addAdapter, QPushButton#submitAdapter,
         QDialog#settingsDialog QPushButton#settingsDone { background: @primary; color: @onPrimary; }
         QDialog#settingsDialog QPushButton#settingsDone:focus { border: 2px solid @focus; }
         QDialog#settingsDialog QPushButton#inspectSession { background: transparent; border-color: transparent; }

@@ -1,5 +1,6 @@
 #include "ui/settings_window.h"
 #include "ui/theme.h"
+#include "ui/adapter_panel.h"
 #include "vad_editor.h"
 #include <QMessageBox>
 #include "network/realtime_client.h"
@@ -192,7 +193,7 @@ QVBoxLayout *foldout(QVBoxLayout *parent, const QString &title, const char *id, 
     return layout;
 }
 
-enum Page { Engine, Recognition, Prompts, Audio, Correction, Cache, Appearance };
+enum Page { Engine, Recognition, Soft, Prompts, Audio, Correction, Cache, Appearance };
 
 QVBoxLayout *body(QStackedWidget *pages, Page page)
 {
@@ -282,7 +283,8 @@ void SettingsWindow::buildShell()
     name->setFont(uiFont(20, true));
     brand->addWidget(name, 1);
     nav->addLayout(brand);
-    const QStringList titles{"识别引擎", "转写选项", "提示词与关键词", "断句与降噪", "文本纠错", "录音缓存", "外观"};
+    const QStringList titles{"识别引擎",   "转写选项", "软提示词", "提示词与关键词",
+                             "断句与降噪", "文本纠错", "录音缓存", "外观"};
     auto *buttons = new QButtonGroup(this);
     auto *main = new QVBoxLayout;
     main->setSpacing(0);
@@ -326,6 +328,10 @@ void SettingsWindow::buildShell()
     verify_ = action("验证配置", "verifyConfig");
     verify_->setToolTip("仅检查会话配置，不采集音频，不影响当前识别。");
     heading->addWidget(verify_);
+    reloadAdapters_ = action("刷新", "refreshAdapters");
+    addAdapter_ = action("新增", "addAdapter");
+    heading->addWidget(reloadAdapters_);
+    heading->addWidget(addAdapter_);
     connect(verify_, &QPushButton::clicked, this, [this] {
         if (probe_)
             resetVerification();
@@ -671,52 +677,49 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
             [this, languageMode] { controls_.language->setEnabled(languageMode->currentData() != "omit"); });
     auto *prompts = body(pages_, Prompts);
     const QString key = "transcription/soft_prompt";
-    const auto soft = initial(key, QStringLiteral("names"));
-    softToggle_ = preference(prompts, "软提示词", "使用 AHA 引擎已加载的提示词，帮助识别特定人名或术语。",
+    const auto soft = initial(key, QStringLiteral(""));
+    auto *library = body(pages_, Soft);
+    library->setSpacing(8);
+    softToggle_ = preference(library, "启用软提示词", "选用一项已加载的权重，帮助识别人名或专业术语。",
                              soft.value("enabled").toBool(), true);
     softToggle_->setObjectName(key + "/send");
-    softName_ = new IconComboBox;
+    divider(library);
+    softName_ = new QLineEdit(soft.value("value").toString());
     softName_->setObjectName(key);
-    softName_->setAccessibleName("软提示词名称");
-    softName_->setEditable(true);
-    softName_->setInsertPolicy(QComboBox::NoInsert);
-    softName_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    softName_->setMinimumContentsLength(12);
-    softName_->addItem("names");
-    softName_->setEditText(soft.value("value").toString());
+    softName_->setAccessibleName("软提示词标识");
+    softName_->setPlaceholderText("输入已加载的标识");
     softName_->setFixedHeight(40);
-    softName_->setMaximumWidth(252);
-    softName_->lineEdit()->setPlaceholderText("选择或输入名称");
-    softField_ = new QWidget;
-    auto *nameRow = new QHBoxLayout(softField_);
-    nameRow->setContentsMargins(0, 0, 0, 16);
-    nameRow->setSpacing(20);
-    auto *nameLabel = label("提示词名称", softField_, true);
-    nameLabel->setFont(uiFont(14));
-    nameLabel->setWordWrap(false);
-    nameLabel->setBuddy(softName_);
-    nameRow->addWidget(nameLabel);
-    nameRow->addWidget(softName_, 1);
-    nameRow->addStretch();
-    prompts->addWidget(softField_);
+    softField_ = field("提示词标识", softName_, this);
+    library->addWidget(softField_);
     softHelp_ = label({}, this, true);
     softHelp_->setObjectName("softPromptHelp");
-    prompts->addWidget(softHelp_);
+    library->addWidget(softHelp_);
+    adapters_ = new AdapterPanel(reloadAdapters_, addAdapter_);
+    library->addWidget(adapters_);
+    adapters_->configure(settings);
     connect(softToggle_, &QCheckBox::toggled, this, [this, key](bool enabled) {
         auto entry = realtimeDraft_.value(key).toObject();
         entry.insert("enabled", enabled);
         realtimeDraft_.insert(key, entry);
-        updateSoftPrompt();
         rebuildRealtimeOptions();
     });
-    connect(softName_, &QComboBox::editTextChanged, this, [this, setValue, key](const QString &name) {
-        updateSoftPrompt();
+    connect(softName_, &QLineEdit::textChanged, this, [this, setValue, key](const QString &name) {
+        realtimeDraft_.remove("__unloadedAt");
         setValue(key, name);
     });
-    connect(controls_.enableAha, &QCheckBox::toggled, this, &SettingsWindow::updateSoftPrompt);
-    connect(controls_.address, &QComboBox::editTextChanged, this, &SettingsWindow::updateSoftPrompt);
+    connect(adapters_, &AdapterPanel::selected, this, [this, key](const QString &id) {
+        QSignalBlocker name(softName_), toggle(softToggle_);
+        softName_->setText(id);
+        softToggle_->setChecked(true);
+        realtimeDraft_.remove("__unloadedAt");
+        realtimeDraft_[key] = QJsonObject{{"enabled", true}, {"value", id}};
+        rebuildRealtimeOptions();
+    });
+    connect(adapters_, &AdapterPanel::modeChanged, this, &SettingsWindow::updateSoftPrompt);
+    connect(adapters_, &AdapterPanel::missing, this, &SettingsWindow::markUnloaded);
     for (const auto &path : {QString("transcription/prompt"), QString("transcription/keywords")}) {
-        divider(prompts);
+        if (prompts->count())
+            divider(prompts);
         auto *text = new QPlainTextEdit;
         text->setObjectName(path);
         text->setFixedHeight(80);
@@ -1038,7 +1041,7 @@ void SettingsWindow::resetVerification()
     checkRequest_ = {};
     checkResponse_ = {};
     checkError_.clear();
-    verify_->setText("验证配置");
+    verify_->setText(pages_->currentIndex() == Soft && width() < 560 ? "验证" : "验证配置");
     setVerificationMessage({});
     updateSoftPrompt();
 }
@@ -1137,11 +1140,27 @@ void SettingsWindow::showConfiguration()
     dialog->open();
 }
 
-void SettingsWindow::setRuntimeEngine(const QString &address)
+void SettingsWindow::markUnloaded(const QString &id)
 {
-    resetVerification();
-    runtimeAddress_ = address;
-    updateSoftPrompt();
+    if (id.isEmpty() || softName_->text() != id)
+        return;
+    EngineConfig engine;
+    engine.baseUrl = runtimeAddress_.isEmpty() ? controls_.address->currentText() : runtimeAddress_;
+    const auto url = engine.modelsUrl().toString();
+    if (realtimeDraft_.value("__unloadedAt") != url) {
+        realtimeDraft_["__unloadedAt"] = url;
+        rebuildRealtimeOptions();
+    }
+}
+
+void SettingsWindow::setEffectiveEngine(const EngineConfig &engine)
+{
+    const auto address = engine.baseUrl == controls_.address->currentText() ? QString() : engine.baseUrl;
+    adapters_->configure(engine);
+    if (runtimeAddress_ != address) {
+        runtimeAddress_ = address;
+        resetVerification();
+    }
 }
 
 void SettingsWindow::updateSoftPrompt()
@@ -1154,19 +1173,25 @@ void SettingsWindow::updateSoftPrompt()
     softToggle_->setEnabled(available);
     const bool editing = available && softToggle_->isChecked();
     softName_->setEnabled(editing);
-    softField_->setVisible(editing);
+    softField_->setVisible(editing && adapters_->manual());
+    adapters_->setVisible(available);
+    const bool unloaded = realtimeDraft_.value("__unloadedAt").toString() == config.modelsUrl().toString();
+    adapters_->select(softName_->text(), editing, unloaded);
+    addAdapter_->setEnabled(available && addAdapter_->isEnabled());
+    reloadAdapters_->setEnabled(available && reloadAdapters_->isEnabled());
     QString help;
     if (!available) {
         help = config.isOfficialOpenAi()      ? "官方 OpenAI 连接不发送软提示词。"
                : config.modelsUrl().isEmpty() ? "请先填写有效的引擎地址。"
                                               : "请先在「识别引擎」中开启 AHA 扩展协议。";
     } else if (softToggle_->isChecked()) {
-        config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", softName_->currentText()}}}};
+        config.realtimeDraft = realtimeDraft_;
+        config.realtimeOptions = {{"transcription", QJsonObject{{"soft_prompt", softName_->text()}}}};
         help = config.validationError();
     }
     softHelp_->setText(help);
     softHelp_->setVisible(!help.isEmpty());
-    softName_->setAccessibleDescription(help.isEmpty() ? QStringLiteral("选择 names 或输入引擎已加载的名称。") : help);
+    softName_->setAccessibleDescription(help.isEmpty() ? QStringLiteral("输入引擎已加载的标识。") : help);
 }
 
 void SettingsWindow::showSaveStatus(QSettings::Status status)
@@ -1187,6 +1212,10 @@ void SettingsWindow::updateLayout()
 {
     const bool compact = width() < 880;
     const int margin = compact ? 16 : 40;
+    const bool library = pages_->currentIndex() == Soft;
+    reloadAdapters_->setVisible(library);
+    addAdapter_->setVisible(library);
+    verify_->setText(probe_ ? "取消验证" : library && width() < 560 ? "验证" : "验证配置");
     verify_->setVisible(pages_->currentIndex() <= Audio);
     banner_->layout()->setContentsMargins(margin, 4, margin, 4);
     const bool audio = pages_->currentIndex() == Audio;
@@ -1307,6 +1336,7 @@ void SettingsWindow::applyTheme(const QString &name)
 {
     const bool dark = name == "abyssus";
     setProperty("theme", name);
+    adapters_->applyTheme(dark);
     setPalette(themePalette(dark));
     setStyleSheet(themeStyleSheet(dark));
     for (auto *toggle : findChildren<QCheckBox *>()) {

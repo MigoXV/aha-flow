@@ -293,7 +293,6 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     connect(address_, &QComboBox::editTextChanged, this, [this](const QString &value) {
         settings_.engine.baseUrl = value;
         runtimeEngine_.clear();
-        settingsWindow_->setRuntimeEngine({});
         saveSettings();
         if (settingsWindow_->isVisible())
             modelsTimer_->start();
@@ -350,6 +349,10 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
                 settings_.engine.languageMode = languageMode;
                 saveSettings();
             });
+    connect(&session_, &SessionController::softPromptUnloaded, this, [this](const QUrl &url, const QString &id) {
+        if (effectiveEngine().modelsUrl() == url)
+            settingsWindow_->markUnloaded(id);
+    });
     connect(&session_, &SessionController::configurationChanged, settingsWindow_.get(),
             &SettingsWindow::setSessionConfiguration);
     auto *commit = new QToolButton(this);
@@ -471,10 +474,10 @@ void MainWindow::setRuntimeOverrides(const QString &engine, const QString &key, 
                                      bool apiKeyProvided)
 {
     runtimeEngine_ = engine;
-    settingsWindow_->setRuntimeEngine(engine);
     runtimeKey_ = key;
     runtimeKeyProvided_ = apiKeyProvided;
     runtimeSelfSigned_ = allowSelfSigned;
+    settingsWindow_->setEffectiveEngine(effectiveEngine());
     if (!engine.isEmpty())
         address_->setToolTip(QStringLiteral("本次运行覆盖服务地址：%1").arg(engine));
 }
@@ -567,6 +570,7 @@ void MainWindow::saveSettings()
     QSettings store;
     settings_.save(store);
     settingsWindow_->showSaveStatus(store.status());
+    settingsWindow_->setEffectiveEngine(effectiveEngine());
     updateSessionMetadata();
 }
 EngineConfig MainWindow::effectiveEngine() const

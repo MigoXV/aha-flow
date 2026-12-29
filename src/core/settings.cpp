@@ -35,6 +35,9 @@ AppSettings AppSettings::load(QSettings &store)
     s.alwaysOnTop = store.value("ui/alwaysOnTop", s.alwaysOnTop).toBool();
     s.settingsSize = store.value("ui/settingsSize", s.settingsSize).toSize();
     s.settingsPage = store.value("ui/settingsPage", 0).toInt();
+    // R5 inserts Soft prompts before the former third tab.
+    if (!store.value("ui/r5Pages", false).toBool() && s.settingsPage >= 2 && s.settingsPage <= 6)
+        ++s.settingsPage;
     s.recentServers.removeDuplicates();
     while (s.recentServers.size() > 5)
         s.recentServers.removeLast();
@@ -62,6 +65,7 @@ void AppSettings::save(QSettings &store) const
     store.setValue("ui/alwaysOnTop", alwaysOnTop);
     store.setValue("ui/settingsSize", settingsSize);
     store.setValue("ui/settingsPage", settingsPage);
+    store.setValue("ui/r5Pages", true);
     store.sync();
 }
 

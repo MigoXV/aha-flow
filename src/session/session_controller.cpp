@@ -37,6 +37,8 @@ class SessionWorker final : public QObject
         connect(realtime_, &RealtimeClient::protocolEvent, this, [this](QJsonObject event) {
             if (stopped_)
                 return;
+            if (event.value("error").toObject().value("code") == "soft_prompt_unloaded")
+                emit promptUnloaded(id_);
             const QString itemId = event.value("item_id").toString();
             if ((!itemId.isEmpty() && !state_.turns().contains(itemId) && state_.turns().size() >= 1000) ||
                 state_.turns().value(itemId).primary.size() + event.value("delta").toString().size() > 512 * 1024) {
@@ -151,6 +153,7 @@ class SessionWorker final : public QObject
     }
   signals:
     void connected(const QString &id);
+    void promptUnloaded(const QString &id);
     void configuration(const QString &id, const QJsonObject &request, const QJsonObject &effective);
     void recording(const QString &id);
     void status(const QString &id, const QString &label, const QString &detail);
@@ -395,6 +398,12 @@ void SessionController::launch()
             origin.setPath(QString());
             emit connected(origin.toString());
         }
+    });
+    connect(worker_, &SessionWorker::promptUnloaded, this, [this, settings](const QString &id) {
+        if (id == id_ && settings.engine.usesAha())
+            emit softPromptUnloaded(
+                settings.engine.modelsUrl(),
+                settings.engine.realtimeOptions.value("transcription").toObject().value("soft_prompt").toString());
     });
     connect(worker_, &SessionWorker::configuration, this,
             [this](const QString &id, const QJsonObject &request, const QJsonObject &effective) {

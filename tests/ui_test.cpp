@@ -30,6 +30,8 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTcpSocket>
+#include <QTcpServer>
 #include <QStackedWidget>
 #include <QPlainTextEdit>
 #include <QToolButton>
@@ -242,11 +244,11 @@ class UiTest final : public QObject
             const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
             if (!captures.isEmpty()) {
                 QDir().mkpath(captures);
-                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(3);
+                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(4);
                 auto *eagerness = dialog.findChild<QSlider *>("turn_detection/eagerness");
                 dialog.findChild<QCheckBox *>("turn_detection/eagerness/send")->setChecked(true);
                 auto *scroll =
-                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(3));
+                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(4));
                 QCoreApplication::processEvents();
                 scroll->ensureWidgetVisible(eagerness);
                 QCoreApplication::processEvents();
@@ -308,9 +310,9 @@ class UiTest final : public QObject
             if (!captures.isEmpty()) {
                 QDir().mkpath(captures);
                 mode->setCurrentIndex(mode->findData("server_vad"));
-                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(3);
+                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(4);
                 auto *scroll =
-                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(3));
+                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(4));
                 QCoreApplication::processEvents();
                 scroll->ensureWidgetVisible(slider);
                 QCoreApplication::processEvents();
@@ -323,7 +325,7 @@ class UiTest final : public QObject
         for (auto name : {"vallum", "abyssus"}) {
             aha::AppSettings cfg;
             cfg.theme = name;
-            cfg.settingsPage = 3;
+            cfg.settingsPage = 4;
             aha::SettingsWindow d(cfg);
             d.show();
             QSignalSpy spy(&d, &aha::SettingsWindow::realtimeChanged);
@@ -347,7 +349,7 @@ class UiTest final : public QObject
             QCOMPARE(spy.size(), 1);
             QVERIFY(!spy.last()[0].toJsonObject().contains("turn_detection"));
             QVERIFY(!spy.last()[0].toJsonObject().contains("noise_reduction"));
-            pages->setCurrentIndex(3);
+            pages->setCurrentIndex(4);
             QCOMPARE(silence->value(), 40);
             auto dir = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
             for (int w : {1040, 420}) {
@@ -579,7 +581,7 @@ class UiTest final : public QObject
         QVERIFY(dialog->isVisible());
         verifySettingsGeometry(dialog);
         QCOMPARE(window.size(), QSize(410, 350));
-        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(5);
+        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(6);
         window.settingsWindow()->findChild<QCheckBox *>("cacheEnabled")->setChecked(false);
         window.settingsWindow()
             ->findChild<QLineEdit *>("cacheDirectory")
@@ -623,7 +625,7 @@ class UiTest final : public QObject
             window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(0);
             QTest::qWait(30);
             dialog->grab().save(QDir(screenshots).filePath("settings.png"));
-            for (int tab = 1; tab < 7; ++tab) {
+            for (int tab = 1; tab < 8; ++tab) {
                 window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(tab);
                 QTest::qWait(30);
                 dialog->grab().save(QDir(screenshots).filePath(QStringLiteral("settings-%1.png").arg(tab)));
@@ -744,12 +746,15 @@ class UiTest final : public QObject
         auto *button = dialog->findChild<QPushButton *>("verifyConfig");
         auto *result = dialog->findChild<QLabel *>("verificationResult");
         auto *help = dialog->findChild<QLabel *>("softPromptHelp");
-        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *name = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
         dialog->findChild<QCheckBox *>("transcription/soft_prompt/send")->click();
+        name->setText("names");
         dialog->setSessionConfiguration({{"request", "keep-active"}}, {});
         button->click();
         QTRY_VERIFY(result->text().contains("已回显软提示词 names"));
-        name->setEditText("missing");
+        dialog->findChild<QToolButton *>("dismissVerification")->click();
+        QVERIFY(!result->isVisible());
+        name->setText("missing");
         QVERIFY(!result->isVisible());
         button->click();
         QTRY_VERIFY(result->text().contains("验证失败"));
@@ -761,7 +766,7 @@ class UiTest final : public QObject
         QVERIFY(!details->toPlainText().contains("secret-key"));
         QVERIFY(!details->toPlainText().contains("sk-leaked"));
         details->window()->close();
-        name->setEditText("names");
+        name->setText("names");
         echo = false;
         button->click();
         QTRY_VERIFY(result->text().contains("无法确认"));
@@ -772,13 +777,157 @@ class UiTest final : public QObject
         QVERIFY(!result->isVisible());
         button->click();
         QTRY_COMPARE(requests, 5);
-        name->setEditText("bad name");
+        name->setText("bad name");
         QVERIFY(!result->isVisible());
         button->click();
         QTRY_VERIFY(result->text().contains("不能包含"));
         QCOMPARE(requests, 5);
         QVERIFY(!hasAudio);
         QVERIFY(!window.session()->active());
+    }
+    void adapterLibrary()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0, status = 200, deleted = 0;
+        QJsonArray data;
+        auto add = [&](QString id, QString description, QString details, int tokens) {
+            data.append(QJsonObject{{"id", id},
+                                    {"model", "qwen3-asr"},
+                                    {"object", "adapter"},
+                                    {"type", "prompt_tuning"},
+                                    {"description", description},
+                                    {"details", details},
+                                    {"config", QJsonObject{{"num_virtual_tokens", tokens}}}});
+        };
+        add("names", "人名识别增强", "改善中文人名、同音姓名和生僻字的识别。", 64);
+        add("h60-p064", "深度学习术语", "适用于技术分享、课程录音和学术讨论。", 64);
+        add("medical", "医学专业术语", "识别常见疾病名称、药品名和医学缩写。", 128);
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const auto req = socket->readAll();
+                if (req.startsWith("GET /v1/models")) {
+                    socket->disconnectFromHost();
+                    return;
+                }
+                int code = status;
+                if (req.startsWith("DELETE /v1/audio/transcriptions/adapters/names ")) {
+                    ++deleted;
+                    if (code == 200) {
+                        data.removeFirst();
+                        code = 204;
+                    }
+                }
+                ++requests;
+                const auto body = code == 200 ? QJsonDocument(QJsonObject{{"object", "list"}, {"data", data}}).toJson()
+                                              : QByteArray{};
+                socket->write("HTTP/1.1 " + QByteArray::number(code) +
+                              " Result\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) +
+                              "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        aha::AppSettings settings;
+        settings.engine.model = "qwen3-asr";
+        settings.engine.baseUrl = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        aha::MainWindow window(settings, false);
+        auto *dialog = window.settingsWindow();
+        dialog->show();
+        auto *pages = dialog->findChild<QStackedWidget *>("settingsPages");
+        QCOMPARE(requests, 0);
+        pages->setCurrentIndex(2);
+        auto cards = [&] {
+            auto result = dialog->findChildren<QPushButton *>("adapterCard");
+            result.removeIf([](QPushButton *b) { return !b->isVisible(); });
+            return result;
+        };
+        QTRY_COMPARE(cards().size(), 3);
+        cards()[0]->click();
+        QSettings store;
+        auto saved = [&] { return aha::AppSettings::load(store).engine; };
+        QCOMPARE(saved().realtimeOptions["transcription"].toObject()["soft_prompt"].toString(), "names");
+        auto *refresh = dialog->findChild<QPushButton *>("refreshAdapters");
+        auto *create = dialog->findChild<QPushButton *>("addAdapter");
+        QVERIFY(refresh->isEnabled() && create->isEnabled());
+        auto dir = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
+        for (auto theme : {"vallum", "abyssus"}) {
+            dialog->applyTheme(theme);
+            for (int w : {1040, 420}) {
+                dialog->resize(w, 720);
+                QTest::qWait(30);
+                QCOMPARE(cards().size(), 3);
+                auto list = cards();
+                QVERIFY(list[0]->property("chosen").toBool());
+                QCOMPARE(list[0]->height(), 160);
+                QVERIFY(qAbs(list[0]->width() - list[2]->width()) <= 1);
+                QCOMPARE(list[1]->y(), list[0]->y());
+                QCOMPARE(list[2]->y() == list[0]->y(), w > 500);
+                QCOMPARE(qobject_cast<QScrollArea *>(pages->currentWidget())->horizontalScrollBar()->maximum(), 0);
+                if (!dir.isEmpty())
+                    dialog->grab().save(dir + QString("/cards-%1-%2.png").arg(theme).arg(w));
+            }
+        }
+        dialog->resize(1040, 720);
+        QTest::qWait(30);
+        QTimer::singleShot(0, [dir] {
+            auto *editor = QApplication::activeModalWidget();
+            QVERIFY(editor);
+            auto *id = editor->findChild<QLineEdit *>("adapterId");
+            QVERIFY(id->isReadOnly());
+            QCOMPARE(id->text(), "names");
+            if (!dir.isEmpty())
+                editor->grab().save(dir + "/adapter-replace.png");
+            editor->close();
+        });
+        cards()[0]->findChild<QToolButton *>("adapterReplace")->click();
+        auto unload = [&](bool confirm) {
+            QTimer::singleShot(0, [confirm] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(box);
+                for (auto *button : box->buttons())
+                    if (button->text() == (confirm ? "卸载" : "取消")) {
+                        button->click();
+                        return;
+                    }
+                box->reject();
+            });
+            cards()[0]->findChild<QToolButton *>("adapterRemove")->click();
+        };
+        auto first = data.first();
+        unload(false);
+        QCOMPARE(deleted, 0);
+        unload(true);
+        QTRY_COMPARE(cards().size(), 2);
+        QCOMPARE(deleted, 1);
+        QVERIFY(saved().validationError().contains("卸载"));
+        data.prepend(first);
+        refresh->click();
+        QTRY_COMPARE(cards().size(), 3);
+        QVERIFY(saved().validationError().contains("卸载"));
+        cards()[0]->click();
+        QVERIFY(saved().validationError().isEmpty());
+        window.session()->softPromptUnloaded(settings.engine.modelsUrl(), "medical");
+        QVERIFY(saved().validationError().isEmpty());
+        window.session()->softPromptUnloaded(settings.engine.modelsUrl(), "names");
+        QVERIFY(saved().validationError().contains("卸载"));
+        cards()[0]->click();
+        status = 405;
+        unload(true);
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(!create->isEnabled());
+        status = 404;
+        refresh->click();
+        auto *manual = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
+        QTRY_VERIFY(manual->isVisible());
+        QCOMPARE(manual->text(), "names");
+        status = 403;
+        refresh->click();
+        QTRY_VERIFY(!manual->isVisible());
+        const auto before = requests;
+        window.setRuntimeOverrides("https://api.openai.com", {}, false, false);
+        QVERIFY(!refresh->isEnabled() && !create->isEnabled());
+        QCOMPARE(requests, before);
     }
     void liveAhaSoftPrompt()
     {
@@ -793,7 +942,7 @@ class UiTest final : public QObject
         auto *dialog = window.settingsWindow();
         dialog->resize(1040, 720);
         dialog->show();
-        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *name = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
         auto *toggle = dialog->findChild<QCheckBox *>("transcription/soft_prompt/send");
         auto *button = dialog->findChild<QPushButton *>("verifyConfig");
         auto *result = dialog->findChild<QLabel *>("verificationResult");
@@ -809,10 +958,11 @@ class UiTest final : public QObject
             }
         };
         toggle->click();
+        name->setText("names");
         verify("已回显软提示词 names", "names");
-        name->setEditText("unknown");
+        name->setText("unknown");
         verify("未找到", "unknown");
-        name->setEditText("names");
+        name->setText("names");
         verify("已回显软提示词 names", "retry");
         toggle->click();
         verify("服务端已接受配置。", "disabled");
@@ -829,22 +979,22 @@ class UiTest final : public QObject
         QVERIFY(dialog->isVisible());
         QVERIFY(!dialog->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
         auto *pages = dialog->findChild<QStackedWidget *>("settingsPages");
-        QCOMPARE(pages->count(), 7);
+        QCOMPARE(pages->count(), 8);
         auto *picker = dialog->findChild<QComboBox *>("pagePicker");
         dialog->resize(520, 480);
         QTRY_VERIFY(picker->isVisible());
         picker->setCurrentIndex(2);
         QCOMPARE(pages->currentIndex(), 2);
         auto *toggle = dialog->findChild<QCheckBox *>("transcription/soft_prompt/send");
-        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *name = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
         QVERIFY(!toggle->isChecked());
         QVERIFY(!name->isEnabled());
         QVERIFY(!name->isVisible());
-        QCOMPARE(name->currentText(), "names");
+        QVERIFY(name->text().isEmpty());
         toggle->click();
         QVERIFY(name->isEnabled());
-        QVERIFY(name->isVisible());
-        name->setEditText("team");
+        QVERIFY(!name->isVisible());
+        name->setText("team");
         QSettings store;
         auto load = [&] { return aha::AppSettings::load(store); };
         QCOMPARE(load().engine.realtimeOptions["transcription"].toObject()["soft_prompt"].toString(), "team");
@@ -858,9 +1008,9 @@ class UiTest final : public QObject
         QVERIFY(!name->isEnabled());
         window.setRuntimeOverrides({}, {}, false, false);
         QVERIFY(name->isEnabled());
-        name->setEditText("invalid name");
+        name->setText("invalid name");
         QVERIFY(!load().validate().isEmpty());
-        name->setEditText("team");
+        name->setText("team");
         toggle->click();
         QVERIFY(!load().engine.realtimeOptions.contains("transcription"));
         dialog->close();
@@ -869,12 +1019,12 @@ class UiTest final : public QObject
         QCOMPARE(saved.settingsSize, QSize(520, 480));
         aha::SettingsWindow restored(saved);
         QCOMPARE(restored.findChild<QStackedWidget *>("settingsPages")->currentIndex(), 2);
-        QCOMPARE(restored.findChild<QComboBox *>("transcription/soft_prompt")->currentText(), "team");
+        QCOMPARE(restored.findChild<QLineEdit *>("transcription/soft_prompt")->text(), "team");
     }
     void promptEditorsCollapseWithoutLosingDrafts()
     {
         aha::AppSettings settings;
-        settings.settingsPage = 2;
+        settings.settingsPage = 3;
         aha::SettingsWindow dialog(settings);
         QSignalSpy changes(&dialog, &aha::SettingsWindow::realtimeChanged);
         dialog.show();
@@ -1021,7 +1171,7 @@ class UiTest final : public QObject
         enginePage->ensureWidgetVisible(model);
         QVERIFY(enginePage->viewport()->rect().contains(
             QRect(model->mapTo(enginePage->viewport(), QPoint()), model->size())));
-        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(5);
+        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(6);
         auto *toggle = window.settingsWindow()->findChild<QCheckBox *>("cacheEnabled");
         toggle->setFocus();
         QTest::keyClick(toggle, Qt::Key_Space);
@@ -1054,7 +1204,7 @@ class UiTest final : public QObject
             const int engineHeight = dialog.height();
             QVERIFY(engineHeight >= qMin(720, dialog.screen()->availableSize().height() - 56));
             auto *tabs = dialog.findChild<QStackedWidget *>("settingsPages");
-            for (int tab : {1, 2, 3, 4, 5, 6, 0}) {
+            for (int tab : {1, 2, 3, 4, 5, 6, 7, 0}) {
                 tabs->setCurrentIndex(tab);
                 QTest::qWait(20);
                 QCOMPARE(dialog.height(), engineHeight);
