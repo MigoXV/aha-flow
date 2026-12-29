@@ -38,6 +38,13 @@ bool EngineConfig::usesAha() const
     return enableAha && !modelsUrl().isEmpty() && !isOfficialOpenAi();
 }
 
+bool EngineConfig::validAdapterId(const QString &name)
+{
+    static const QRegularExpression invalid(QStringLiteral(R"([\s<>/\\\x00-\x1f\x7f])"),
+                                            QRegularExpression::UseUnicodePropertiesOption);
+    return !name.isEmpty() && name != "." && name != ".." && name.toUtf8().size() <= 256 && !name.contains(invalid);
+}
+
 QString EngineConfig::validationError() const
 {
     if (modelsUrl().isEmpty())
@@ -55,10 +62,10 @@ QString EngineConfig::validationError() const
     }
     const auto name = realtimeOptions.value("transcription").toObject().value("soft_prompt");
     if (usesAha() && !name.isUndefined()) {
-        static const QRegularExpression invalid(QStringLiteral("[\\s<>]"),
-                                                QRegularExpression::UseUnicodePropertiesOption);
-        if (name.toString().isEmpty() || name.toString().contains(invalid))
-            return QStringLiteral("请输入软提示词名称，不能包含空白或尖括号。");
+        if (!validAdapterId(name.toString()))
+            return QStringLiteral("请选择软提示词，标识不能包含空白、斜杠或尖括号，最长 256 字节。");
+        if (realtimeDraft.value("__unloadedAt").toString() == modelsUrl().toString())
+            return "已选软提示词已卸载，请重新选用或关闭软提示词。";
     }
     return {};
 }
