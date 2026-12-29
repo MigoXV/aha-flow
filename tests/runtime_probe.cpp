@@ -62,5 +62,12 @@ int main(int argc, char **argv)
         if (bytes == 0)
             return 4;
     }
+    // Qt 6.4 on Ubuntu can still be dispatching PulseAudio stream removal
+    // after QAudioSource::stop(). Keep the event loop alive through teardown
+    // before QCoreApplication destroys the shared multimedia backend.
+    if (qEnvironmentVariableIsSet("AHA_TEST_AUDIO")) {
+        QTimer::singleShot(150, &app, &QCoreApplication::quit);
+        return app.exec();
+    }
     return 0;
 }

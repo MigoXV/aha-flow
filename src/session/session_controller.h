@@ -30,6 +30,7 @@ class SessionController final : public QObject
     void levelChanged(float level);
     void connected(const QString &address);
     void started();
+    void softPromptUnloaded(const QUrl &engine, const QString &name);
     void configurationChanged(const QJsonObject &requested, const QJsonObject &effective);
     void finished();
     void shutdownReady();

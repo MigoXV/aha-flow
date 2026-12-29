@@ -1,8 +1,7 @@
 #pragma once
 
 #include "core/settings.h"
-#include <QDialog>
-#include <optional>
+#include "ui/framed_dialog.h"
 
 class QBoxLayout;
 class QCheckBox;
@@ -17,6 +16,8 @@ class QVBoxLayout;
 namespace aha
 {
 class RealtimeClient;
+class VadEditor;
+class AdapterPanel;
 struct SettingsControls {
     QComboBox *address, *models;
     QLineEdit *language, *apiKey, *correctionUrl, *cacheDirectory;
@@ -26,7 +27,7 @@ struct SettingsControls {
     QToolButton *browse;
 };
 
-class SettingsWindow final : public QDialog
+class SettingsWindow final : public FramedDialog
 {
     Q_OBJECT
   public:
@@ -39,7 +40,10 @@ class SettingsWindow final : public QDialog
     void fitToContents();
     void verify(const EngineConfig &config);
     void resetVerification();
-    void setRuntimeEngine(const QString &address);
+    bool confirmClose();
+    void done(int result) override;
+    void markUnloaded(const QString &id);
+    void setEffectiveEngine(const EngineConfig &engine);
     void showSaveStatus(QSettings::Status status);
     void setSessionConfiguration(const QJsonObject &requested, const QJsonObject &effective);
   signals:
@@ -55,21 +59,24 @@ class SettingsWindow final : public QDialog
     bool eventFilter(QObject *object, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
-    void changeEvent(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
   private:
     void buildShell();
-    void updateFrame();
-    void toggleMaximized();
-    QWidget *shell_, *titleBar_;
-    std::optional<QPoint> dragStart_;
-    QToolButton *maximize_;
-    QList<QWidget *> grips_;
     void buildEngine(const AppSettings &settings);
     void buildRecognition(const EngineConfig &engine);
     void buildPreferences(const AppSettings &settings);
     void rebuildRealtimeOptions();
+    void optionEdited(const QString &path);
+    void undoAudio();
+    bool applyAudio();
+    void refreshAudio();
+    bool audioDirty() const;
+    QJsonObject appliedAudio_;
+    VadEditor *vadEditor_ = nullptr;
+    QPushButton *done_, *apply_, *undo_;
+    QWidget *banner_;
+    bool restoring_ = false;
     void updateSoftPrompt();
     void watchScreen(QScreen *screen);
     void updateLayout();
@@ -85,9 +92,12 @@ class SettingsWindow final : public QDialog
     SettingsControls controls_{};
     QStackedWidget *pages_;
     QWidget *sidebar_, *header_, *footer_, *softField_;
-    QComboBox *pagePicker_, *softName_;
+    QComboBox *pagePicker_;
+    QLineEdit *softName_;
+    AdapterPanel *adapters_;
+    QPushButton *reloadAdapters_, *addAdapter_;
     QCheckBox *softToggle_;
-    QLabel *title_, *softHelp_, *saveHint_;
+    QLabel *title_, *softHelp_, *saveHint_, *noiseWarning_;
     QPushButton *retry_, *inspect_;
     QBoxLayout *choices_;
     QString runtimeAddress_;

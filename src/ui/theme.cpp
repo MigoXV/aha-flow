@@ -4,6 +4,8 @@
 #include <QRawFont>
 #include <QResource>
 #include <QPainter>
+#include <QWidget>
+#include <QLayout>
 #include <QSvgRenderer>
 
 static void registerUiResources()
@@ -43,6 +45,26 @@ void initializeUiResources()
         return true;
     }();
     Q_UNUSED(initialized);
+}
+
+void paintWindowShadow(QWidget *window)
+{
+    const int inset = window->layout()->contentsMargins().left();
+    if (!inset)
+        return;
+    // Paint only a few translucent contours. No offscreen copy of the animated window.
+    const bool dark = window->property("theme") == "abyssus";
+    QPainter p(window);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    QColor shade = dark ? theme(true).text : QColor(Qt::black);
+    const qreal y = dark ? 0. : inset * .2;
+    for (int i = 0; i < inset; ++i) {
+        shade.setAlphaF((dark ? .075 : .14) * (2 * i + 1) / (inset * inset));
+        const int radius = 8 + inset - i;
+        p.setBrush(shade);
+        p.drawRoundedRect(QRectF(window->rect()).adjusted(i, i + y, -i, -i), radius, radius);
+    }
 }
 
 const Theme &theme(bool dark)
@@ -119,6 +141,7 @@ QString themeStyleSheet(bool dark)
     const auto &t = theme(dark);
     QString css = QStringLiteral(R"(
         QWidget { color: @text; background: transparent; }
+        QMessageBox { background: @bg; }
         QFrame#shell, QFrame#settingsShell {
             background: @bg; border: 1px solid @border; border-radius: 8px;
         }
@@ -144,6 +167,8 @@ QString themeStyleSheet(bool dark)
         }
         QPushButton:hover { background: @hover; }
         QPushButton:focus { border: 1.5px solid @focus; }
+        QPushButton#applyAudio { background:@primary; color:@onPrimary; }
+        QPushButton#applyAudio:disabled {background:@subtle; color:@secondary;}
         QSlider::groove:horizontal { height: 4px; background: @border; border-radius: 2px; }
         QSlider::sub-page:horizontal { background: @strongAccent; border-radius: 2px; }
         QSlider::handle:horizontal { width: 14px; margin: -6px 0; background: @surface;
@@ -171,7 +196,7 @@ QString themeStyleSheet(bool dark)
         QMenu::item:disabled { color: @secondary; }
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
         QScrollArea#rail { border-right: 1px solid @border; }
-        QLabel#verificationResult { background: @subtle; color: @text; }
+        QFrame#verificationBanner, QLabel#verificationResult { background: @subtle; color: @text; }
         QWidget#settingsFooter { border-top: 1px solid @border; }
         QDialog#settingsDialog QPushButton { border-radius: 8px; padding: 0 16px; }
         QDialog#settingsDialog QPushButton#verifyConfig,
@@ -190,6 +215,12 @@ QString themeStyleSheet(bool dark)
         }
         QStackedWidget#settingsPages QComboBox QLineEdit { border: none; padding: 0; }
         QStackedWidget#settingsPages QPlainTextEdit { background: transparent; padding: 10px; border-radius: 6px; }
+        QDialog QPlainTextEdit#adapterDetailsText, QDialog QPlainTextEdit#sessionDetails {
+            border: none; padding: 0; background: transparent;
+        }
+        QPlainTextEdit#adapterDetailsText QScrollBar:vertical, QPlainTextEdit#sessionDetails QScrollBar:vertical {
+            width: 14px; margin-left: 8px;
+        }
         QComboBox#pagePicker { border-radius: 6px; }
         QDialog#settingsDialog QPushButton#navItem {
             background: transparent; text-align: left; padding-left: 14px;
@@ -200,6 +231,19 @@ QString themeStyleSheet(bool dark)
             background: @selected; border-color: transparent; font-weight: 600;
         }
         QDialog#settingsDialog QPushButton#navItem:focus { border-color: @focus; }
+        QDialog#settingsDialog QPushButton#noiseModes, QDialog#settingsDialog QPushButton#otherModes {
+            text-align:left; padding:0; background:transparent; border:none; border-top:1px solid @border;
+            border-radius:0;
+        }
+        QDialog#settingsDialog QPushButton#noiseModes:focus, QDialog#settingsDialog QPushButton#otherModes:focus {
+            border-top-color:@focus;
+        }
+        QToolButton#adapterRemove:enabled { color: @danger; }
+        QToolButton#adapterInfo { color: @strongAccent; }
+        QToolButton#adapterRemove:disabled, QToolButton#adapterReplace:disabled { color: @secondary; }
+        QDialog#settingsDialog QPushButton#refreshAdapters { background: transparent; border: 0; padding: 0 8px; }
+        QDialog#settingsDialog QPushButton#addAdapter:disabled { background: @subtle; color: @secondary; }
+        QDialog#settingsDialog QPushButton#addAdapter, QPushButton#submitAdapter,
         QDialog#settingsDialog QPushButton#settingsDone { background: @primary; color: @onPrimary; }
         QDialog#settingsDialog QPushButton#settingsDone:focus { border: 2px solid @focus; }
         QDialog#settingsDialog QPushButton#inspectSession { background: transparent; border-color: transparent; }

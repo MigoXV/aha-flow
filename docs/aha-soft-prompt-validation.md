@@ -77,3 +77,54 @@ done
 两个新实例都复现了相同故障。先执行前述同连接的四步协议检查，再用带一秒尾静音的验证组 00003 做一次 AHA 自动断句探测，收到第一段完成事件后断开。随后用 aha-flow 对同一条录音执行四轮中文手动回放（关闭、开启、加文本、关闭），最后在新连接启用 `names`，省略 `turn_detection`，再次发送带尾静音的音频。
 
 第二段触发引擎内 `src/qwen_asr/models/vllm/model.py:325` 的 `get_mrope_input_positions`，报 `KeyError: 'audio_feature_lengths'`，服务退出。aha-flow 保留第一段并返回 `transcription_failed` 和非零退出码。另起 0.35.0 实例，先跑 aha-flow 回放再做同连接检查时两项都完成了。0.14.1 的本次测试未见该异常。以上为复现条件和对照观察，根因未确认，未修改引擎代码。
+
+## 2026-12-29 · R5 管理接口与 FireRedVAD 回显
+
+在 qwen-asr `0f97568` 的临时实例上运行 Qt 客户端，验证了以下行为。
+
+- 上传含中文和 URL 保留字符的标识，原标识替换，保留简介、清空详情，读取列表并核对元数据。
+- 同一个 AHA WebSocket 会话同时发送软提示词和六项后处理参数，核对服务端回显。结束静音设为 40 帧。
+- 卸载测试权重并重新读取列表，确认只剩初始记录。
+
+临时实例使用 qwen-asr 的 HTTP 和 WebSocket 服务、真实的权重读写及测试用推理器。测试指定 FireRedVAD 类型以检查协议，不执行 GPU 推理。实际断句计算另由 `firered_vad` 对照引擎逐帧参考值检查，覆盖默认值和六个单参数示例。上面的人名命中率来自之前的语音回放。
+
+### 隔离复现
+
+先在 aha-flow 仓库内按 README 构建 debug 测试。下面的命令仅用于开发验证，要求本机已有 qwen-asr 的 Poetry 测试环境。它使用临时目录和随机本机端口，每次都创建一份独立的权重存储。请勿把写入测试指向共享实例。
+
+```bash
+export AHA_FLOW_TEST_BINARY="$PWD/build/debug/tests/aha_adapter_tests"
+cd /workspace/opusi/qwen-asr
+poetry run python -B -m unittest tests.integration.test_dynamic_prompts \
+  tests.integration.test_realtime_websocket.RealtimeWebSocketTest.test_firered_post_processing_scope_and_stream_config
+check_file=$(mktemp --suffix=.py)
+cat > "$check_file" <<'PY'
+import asyncio
+import os
+import unittest
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from tests.integration.test_dynamic_prompts import DynamicPromptTest, weights
+from tests.integration.test_realtime_websocket import VadKind
+
+
+class Check(DynamicPromptTest):
+    async def test_qt(self):
+        self.resources.vad_detector = VadKind.FIRERED
+        path = Path(self.directory.name) / "test.safetensors"
+        path.write_bytes(weights())
+        proc = await asyncio.create_subprocess_exec(
+            os.environ["AHA_FLOW_TEST_BINARY"], "isolatedEngine",
+            env=dict(os.environ, AHA_FLOW_TEST_STORE_PORT=str(urlsplit(self.base).port),
+                     AHA_FLOW_TEST_STORE_FILE=str(path)),
+        )
+        self.assertEqual(await asyncio.wait_for(proc.wait(), 20), 0)
+        self.assertEqual(set(self.store.entries), {"initial"})
+
+
+if __name__ == "__main__":
+    unittest.main(defaultTest="Check.test_qt")
+PY
+PYTHONPATH="$PWD" poetry run python -B "$check_file"
+```

@@ -51,6 +51,10 @@ RealtimeClient::RealtimeClient(QObject *parent) : QObject(parent)
             emit ready();
         } else if (type == "error" || type == "conversation.item.input_audio_transcription.failed") {
             const auto error = event.value("error").toObject();
+            if (error.value("code") == "soft_prompt_unloaded") {
+                fail("已选软提示词已卸载，请在「软提示词」中重新选用或关闭后再开始识别。");
+                return;
+            }
             // AHA VAD can finish the last utterance before the client flushes trailing silence.
             // Only acknowledge the matching stop-time commit, never a manual turn or another error.
             if (type == "error" && !tailCommitId_.isEmpty() && error.value("event_id") == tailCommitId_ &&

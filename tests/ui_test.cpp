@@ -18,9 +18,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QPushButton>
+#include <QPainter>
 #include <QProgressBar>
 #include <QRawFont>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QScrollArea>
 #include <QScreen>
@@ -29,6 +32,8 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTcpSocket>
+#include <QTcpServer>
 #include <QStackedWidget>
 #include <QPlainTextEdit>
 #include <QToolButton>
@@ -60,7 +65,6 @@ class UiTest final : public QObject
     void settingsWindowFrame()
     {
         aha::SettingsWindow dialog(aha::AppSettings{});
-        QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
         dialog.show();
         auto *bar = dialog.findChild<QWidget *>("settingsTitleBar");
         auto *maximize = dialog.findChild<QToolButton *>("settingsMaximize");
@@ -69,13 +73,7 @@ class UiTest final : public QObject
         QVERIFY(bar && maximize && minimize && close);
         for (bool dark : {true, false}) {
             dialog.applyTheme(dark ? "abyssus" : "vallum");
-            const auto image = dialog.grab().toImage();
-            for (auto point : {image.rect().topLeft(), image.rect().topRight(), image.rect().bottomLeft(),
-                               image.rect().bottomRight()})
-                QCOMPARE(image.pixelColor(point).alpha(), 0);
-            const int x = image.width() / 2;
-            QCOMPARE(image.pixelColor(x, 0), aha::theme(dark).border);
-            QCOMPARE(image.pixelColor(x, qRound(4 * image.devicePixelRatio())), aha::theme(dark).background);
+            verifyWindowFrame(dialog, dark);
         }
         const auto corner = Qt::BottomEdge | Qt::RightEdge;
         auto *grip = dialog.childAt(dialog.rect().bottomRight());
@@ -212,10 +210,14 @@ class UiTest final : public QObject
                 const auto parts = path.split('/');
                 for (int i = 0; i < values.size(); ++i) {
                     slider->setValue(i);
+                    if (path.endsWith("eagerness"))
+                        dialog.findChild<QPushButton *>("applyAudio")->click();
                     QCOMPARE(changed.last()[0].toJsonObject().value(parts[0]).toObject().value(parts[1]).toString(),
                              values[i]);
                 }
                 toggle->setChecked(false);
+                if (path.endsWith("eagerness"))
+                    dialog.findChild<QPushButton *>("applyAudio")->click();
                 QVERIFY(!changed.last()[0].toJsonObject().value(parts[0]).toObject().contains(parts[1]));
                 settings.engine.realtimeDraft = changed.last()[1].toJsonObject();
                 settings.engine.realtimeOptions = changed.last()[0].toJsonObject();
@@ -237,11 +239,11 @@ class UiTest final : public QObject
             const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
             if (!captures.isEmpty()) {
                 QDir().mkpath(captures);
-                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(3);
+                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(4);
                 auto *eagerness = dialog.findChild<QSlider *>("turn_detection/eagerness");
                 dialog.findChild<QCheckBox *>("turn_detection/eagerness/send")->setChecked(true);
                 auto *scroll =
-                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(3));
+                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(4));
                 QCoreApplication::processEvents();
                 scroll->ensureWidgetVisible(eagerness);
                 QCoreApplication::processEvents();
@@ -267,10 +269,14 @@ class UiTest final : public QObject
             QVERIFY(!slider->isEnabled());
             toggle->setChecked(true);
             slider->setValue(70);
+            QVERIFY(changed.isEmpty());
+            auto *apply = dialog.findChild<QPushButton *>("applyAudio");
+            apply->click();
             auto options = changed.last()[0].toJsonObject();
             QCOMPARE(options.value("turn_detection").toObject().value("threshold").toDouble(), 0.7);
             QTest::keyClick(slider, Qt::Key_Home);
             QCOMPARE(slider->value(), 0);
+            apply->click();
             QVERIFY(changed.last()[0].toJsonObject().value("turn_detection").toObject().contains("threshold"));
             QCOMPARE(changed.last()[0].toJsonObject().value("turn_detection").toObject().value("threshold").toDouble(),
                      0.0);
@@ -279,6 +285,7 @@ class UiTest final : public QObject
             QTest::keyClick(slider, Qt::Key_Left);
             QCOMPARE(slider->value(), 99);
             toggle->setChecked(false);
+            apply->click();
             options = changed.last()[0].toJsonObject();
             QVERIFY(!options.value("turn_detection").toObject().contains("threshold"));
             QCOMPARE(slider->value(), 99);
@@ -288,22 +295,133 @@ class UiTest final : public QObject
             QCOMPARE(restored.findChild<QSlider *>("turn_detection/threshold")->value(), 99);
             QVERIFY(!restored.findChild<QSlider *>("turn_detection/threshold")->isEnabled());
             mode->setCurrentIndex(mode->findData("off"));
+            apply->click();
             QVERIFY(changed.last()[0].toJsonObject().value("turn_detection").isNull());
             mode->setCurrentIndex(mode->findData("omit"));
+            apply->click();
             QVERIFY(!changed.last()[0].toJsonObject().contains("turn_detection"));
             verifySettingsGeometry(&dialog);
             const QString captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
             if (!captures.isEmpty()) {
                 QDir().mkpath(captures);
                 mode->setCurrentIndex(mode->findData("server_vad"));
-                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(3);
+                dialog.findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(4);
                 auto *scroll =
-                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(3));
+                    qobject_cast<QScrollArea *>(dialog.findChild<QStackedWidget *>("settingsPages")->widget(4));
                 QCoreApplication::processEvents();
                 scroll->ensureWidgetVisible(slider);
                 QCoreApplication::processEvents();
                 dialog.grab().save(QDir(captures).filePath(QString("realtime-%1.png").arg(theme)));
             }
+        }
+    }
+    void audioPreviewIsolation()
+    {
+        for (auto name : {"vallum", "abyssus"}) {
+            aha::AppSettings cfg;
+            cfg.theme = name;
+            cfg.settingsPage = 4;
+            aha::SettingsWindow d(cfg);
+            d.show();
+            QSignalSpy spy(&d, &aha::SettingsWindow::realtimeChanged);
+            auto *pages = d.findChild<QStackedWidget *>("settingsPages");
+            auto *toggle = d.findChild<QCheckBox *>("vadCustom");
+            auto *apply = d.findChild<QPushButton *>("applyAudio");
+            auto *silence = d.findChild<QSlider *>("vad/min_silence_frame");
+            auto *maximum = d.findChild<QSlider *>("vad/max_speech_frame");
+            QVERIFY(toggle && apply && silence && maximum);
+            toggle->click();
+            silence->setValue(40);
+            maximum->setValue(7);
+            QVERIFY(!apply->isEnabled());
+            maximum->setValue(2000);
+            QVERIFY(apply->isEnabled());
+            QVERIFY(spy.isEmpty());
+            auto *noise = d.findChild<QComboBox *>("__noise");
+            noise->setCurrentIndex(noise->findData("near_field"));
+            QVERIFY(!apply->isEnabled());
+            QVERIFY(d.findChild<QLabel *>("noiseWarning")->isVisible());
+            noise->setCurrentIndex(noise->findData("off"));
+            QVERIFY(apply->isEnabled());
+            pages->setCurrentIndex(1);
+            d.findChild<QCheckBox *>("logprobs/send")->click();
+            QCOMPARE(spy.size(), 1);
+            QVERIFY(!spy.last()[0].toJsonObject().contains("turn_detection"));
+            QVERIFY(!spy.last()[0].toJsonObject().contains("noise_reduction"));
+            pages->setCurrentIndex(4);
+            QCOMPARE(silence->value(), 40);
+            auto dir = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
+            for (int w : {1040, 420}) {
+                d.resize(w, 720);
+                QCoreApplication::processEvents();
+                if (!dir.isEmpty())
+                    captureDesktop(&d, dir + QString("/vad-%1-%2.png").arg(name).arg(w));
+            }
+            QTimer::singleShot(0, [dir, name] {
+                auto *zoom = QApplication::activeModalWidget();
+                QVERIFY(zoom);
+                QVERIFY(zoom->windowFlags().testFlag(Qt::FramelessWindowHint));
+                auto *slider = zoom->findChild<QSlider *>("vad/min_silence_frame");
+                QCOMPARE(slider->value(), 40);
+                slider->setValue(30);
+                auto *chart = zoom->findChild<QWidget *>("vadChart");
+                auto *legend = zoom->findChild<QWidget *>("vadLegend");
+                auto *play = zoom->findChild<QPushButton *>("vadPlay");
+                QVERIFY(chart && legend && play);
+                if (chart->width() >= 730)
+                    QVERIFY(legend->isVisible());
+                const auto before = chart->grab().toImage();
+                play->click();
+                QTRY_VERIFY(chart->grab().toImage() != before);
+                play->click();
+                QCOMPARE(chart->grab().toImage(), before);
+                if (!dir.isEmpty())
+                    zoom->grab().save(dir + QString("/zoom-%1.png").arg(name));
+                zoom->close();
+            });
+            d.findChild<QPushButton *>("vadZoom")->click();
+            QCOMPARE(silence->value(), 30);
+            QCOMPARE(spy.size(), 1);
+            silence->setValue(40);
+            apply->click();
+            QCOMPARE(spy.size(), 2);
+            const auto wire = spy.last()[0].toJsonObject();
+            QCOMPARE(wire["turn_detection"].toObject()["post_processing"].toObject()["min_silence_frame"].toInt(), 40);
+            QVERIFY(wire["noise_reduction"].isNull());
+            QVERIFY(!apply->isEnabled());
+            silence->setValue(50);
+            d.findChild<QPushButton *>("undoAudio")->click();
+            QCOMPARE(silence->value(), 40);
+            silence->setValue(25);
+            auto answer = [](QString s) {
+                QTimer::singleShot(0, [s] {
+                    auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    QVERIFY(box);
+                    for (auto *b : box->buttons())
+                        if (b->text() == s) {
+                            b->click();
+                            return;
+                        }
+                    box->reject();
+                });
+            };
+            answer("取消");
+            QVERIFY(!d.close());
+            QVERIFY(d.isVisible());
+            answer("放弃");
+            QVERIFY(d.close());
+            QCOMPARE(silence->value(), 40);
+            d.show();
+            silence->setValue(35);
+            answer("应用");
+            QVERIFY(d.close());
+            QCOMPARE(spy.size(), 3);
+            QCOMPARE(spy.last()[0]
+                         .toJsonObject()["turn_detection"]
+                         .toObject()["post_processing"]
+                         .toObject()["min_silence_frame"]
+                         .toInt(),
+                     35);
         }
     }
     void fontsSurviveStylingAndDpi()
@@ -474,7 +592,7 @@ class UiTest final : public QObject
         QVERIFY(dialog->isVisible());
         verifySettingsGeometry(dialog);
         QCOMPARE(window.size(), QSize(410, 350));
-        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(5);
+        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(6);
         window.settingsWindow()->findChild<QCheckBox *>("cacheEnabled")->setChecked(false);
         window.settingsWindow()
             ->findChild<QLineEdit *>("cacheDirectory")
@@ -518,7 +636,7 @@ class UiTest final : public QObject
             window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(0);
             QTest::qWait(30);
             dialog->grab().save(QDir(screenshots).filePath("settings.png"));
-            for (int tab = 1; tab < 7; ++tab) {
+            for (int tab = 1; tab < 8; ++tab) {
                 window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(tab);
                 QTest::qWait(30);
                 dialog->grab().save(QDir(screenshots).filePath(QStringLiteral("settings-%1.png").arg(tab)));
@@ -639,24 +757,28 @@ class UiTest final : public QObject
         auto *button = dialog->findChild<QPushButton *>("verifyConfig");
         auto *result = dialog->findChild<QLabel *>("verificationResult");
         auto *help = dialog->findChild<QLabel *>("softPromptHelp");
-        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *name = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
         dialog->findChild<QCheckBox *>("transcription/soft_prompt/send")->click();
+        name->setText("names");
         dialog->setSessionConfiguration({{"request", "keep-active"}}, {});
         button->click();
         QTRY_VERIFY(result->text().contains("已回显软提示词 names"));
-        name->setEditText("missing");
+        dialog->findChild<QToolButton *>("dismissVerification")->click();
+        QVERIFY(!result->isVisible());
+        name->setText("missing");
         QVERIFY(!result->isVisible());
         button->click();
         QTRY_VERIFY(result->text().contains("验证失败"));
         QVERIFY(help->text().contains("未找到"));
         dialog->findChild<QPushButton *>("inspectSession")->click();
         auto *details = dialog->findChild<QPlainTextEdit *>("sessionDetails");
+        QVERIFY(details->window()->windowFlags().testFlag(Qt::FramelessWindowHint));
         QVERIFY(details->toPlainText().contains("keep-active"));
         QVERIFY(details->toPlainText().contains("Unknown soft prompt"));
         QVERIFY(!details->toPlainText().contains("secret-key"));
         QVERIFY(!details->toPlainText().contains("sk-leaked"));
         details->window()->close();
-        name->setEditText("names");
+        name->setText("names");
         echo = false;
         button->click();
         QTRY_VERIFY(result->text().contains("无法确认"));
@@ -667,13 +789,209 @@ class UiTest final : public QObject
         QVERIFY(!result->isVisible());
         button->click();
         QTRY_COMPARE(requests, 5);
-        name->setEditText("bad name");
+        name->setText("bad name");
         QVERIFY(!result->isVisible());
         button->click();
         QTRY_VERIFY(result->text().contains("不能包含"));
         QCOMPARE(requests, 5);
         QVERIFY(!hasAudio);
         QVERIFY(!window.session()->active());
+    }
+    void migrateSettingsTab()
+    {
+        QSettings store(settingsDirectory_.filePath("old.ini"), QSettings::IniFormat);
+        store.setValue("ui/settingsPage", 3);
+        auto config = aha::AppSettings::load(store);
+        QCOMPARE(config.settingsPage, 4);
+        config.save(store);
+        QCOMPARE(aha::AppSettings::load(store).settingsPage, 4);
+    }
+    void adapterLibrary()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        int requests = 0, status = 200, deleted = 0;
+        QJsonArray data;
+        auto add = [&](QString id, QString description, QString details, int tokens) {
+            data.append(QJsonObject{{"id", id},
+                                    {"model", "qwen3-asr"},
+                                    {"object", "adapter"},
+                                    {"type", "prompt_tuning"},
+                                    {"description", description},
+                                    {"details", details},
+                                    {"config", QJsonObject{{"num_virtual_tokens", tokens}}}});
+        };
+        add("names", "人名识别增强", "改善中文人名、同音姓名和生僻字的识别。", 64);
+        add("h60-p064", "深度学习术语",
+            "用于音频机器学习、语音转写及相关工程术语的识别。适用于技术分享、课程录音和学术讨论。\n\n"
+            "音频与信号处理\n"
+            "音频采样、特征提取、语音识别、声学模型、语音合成、语音活动检测、断句、降噪、分帧、采样率、"
+            "声道、混响、回声消除、端点检测、信噪比、频谱图、滤波器、傅里叶变换。\n\n"
+            "模型训练与部署\n"
+            "预训练、微调、推理、编码器、解码器、注意力机制、梯度下降、模型蒸馏、量化、学习率、"
+            "批处理、损失函数、超参数、数据增强、评测集、训练集、验证集、词错误率、字错误率。\n\n"
+            "常用工具\n"
+            "NumPy、SciPy、PyTorch、ONNX、LoRA、VAD、ASR、CUDA、TensorRT、FFmpeg、GStreamer。",
+            64);
+        add("medical", "医学专业术语", "识别常见疾病名称、药品名和医学缩写。", 128);
+        connect(&server, &QTcpServer::newConnection, this, [&] {
+            auto *socket = server.nextPendingConnection();
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                const auto req = socket->readAll();
+                if (req.startsWith("GET /v1/models")) {
+                    socket->disconnectFromHost();
+                    return;
+                }
+                int code = status;
+                if (req.startsWith("DELETE /v1/audio/transcriptions/adapters/names ")) {
+                    ++deleted;
+                    if (code == 200) {
+                        data.removeFirst();
+                        code = 204;
+                    }
+                }
+                ++requests;
+                const auto body = code == 200 ? QJsonDocument(QJsonObject{{"object", "list"}, {"data", data}}).toJson()
+                                              : QByteArray{};
+                socket->write("HTTP/1.1 " + QByteArray::number(code) +
+                              " Result\r\nConnection: close\r\nContent-Length: " + QByteArray::number(body.size()) +
+                              "\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+        aha::AppSettings settings;
+        settings.engine.model = "qwen3-asr";
+        settings.engine.baseUrl = QString("http://127.0.0.1:%1").arg(server.serverPort());
+        aha::MainWindow window(settings, false);
+        auto *dialog = window.settingsWindow();
+        dialog->show();
+        auto *pages = dialog->findChild<QStackedWidget *>("settingsPages");
+        QCOMPARE(requests, 0);
+        pages->setCurrentIndex(2);
+        auto cards = [&] {
+            auto result = dialog->findChildren<QPushButton *>("adapterCard");
+            result.removeIf([](QPushButton *b) { return !b->isVisible(); });
+            return result;
+        };
+        QTRY_COMPARE(cards().size(), 3);
+        cards()[0]->click();
+        QSettings store;
+        auto saved = [&] { return aha::AppSettings::load(store).engine; };
+        QCOMPARE(saved().realtimeOptions["transcription"].toObject()["soft_prompt"].toString(), "names");
+        auto *refresh = dialog->findChild<QPushButton *>("refreshAdapters");
+        auto *create = dialog->findChild<QPushButton *>("addAdapter");
+        QVERIFY(refresh->isEnabled() && create->isEnabled());
+        auto dir = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
+        for (auto theme : {"vallum", "abyssus"}) {
+            dialog->applyTheme(theme);
+            dialog->resize(1040, 720);
+            QTRY_COMPARE(cards().size(), 3);
+            QTimer::singleShot(20, [theme, dir] {
+                auto *details = QApplication::activeModalWidget();
+                QVERIFY(details);
+                const auto cleanup = qScopeGuard([details] { details->close(); });
+                QCOMPARE(details->windowTitle(), QString("软提示词详情"));
+                const bool dark = QString(theme) == "abyssus";
+                verifyWindowFrame(*details, dark);
+                auto *text = details->findChild<QPlainTextEdit *>("adapterDetailsText");
+                QVERIFY(text && text->isReadOnly());
+                QVERIFY(text->toPlainText().startsWith("h60-p064"));
+                QCOMPARE(text->frameWidth(), 0);
+                auto *close = details->findChild<QToolButton *>("dialogClose");
+                QVERIFY(close && close->isVisible());
+                if (!dir.isEmpty())
+                    captureDesktop(details, dir + QString("/details-%1.png").arg(theme));
+                // Smaller fonts can fit the entire example in the initial window.
+                details->resize(details->width(), 220);
+                QTRY_VERIFY(text->verticalScrollBar()->maximum() > 0);
+                QTest::keyClick(text, Qt::Key_PageDown);
+                QVERIFY(text->verticalScrollBar()->value() > 0);
+                text->selectAll();
+                QVERIFY(text->textCursor().hasSelection());
+                if (dark)
+                    close->click();
+                else
+                    QTest::keyClick(details, Qt::Key_Escape);
+                QVERIFY(!details->isVisible());
+            });
+            cards()[1]->findChild<QToolButton *>("adapterInfo")->click();
+            QVERIFY(dialog->isVisible());
+            for (int w : {1040, 420}) {
+                dialog->resize(w, 720);
+                QTest::qWait(30);
+                QCOMPARE(cards().size(), 3);
+                auto list = cards();
+                QVERIFY(list[0]->property("chosen").toBool());
+                QCOMPARE(list[0]->height(), 160);
+                QVERIFY(qAbs(list[0]->width() - list[2]->width()) <= 1);
+                QCOMPARE(list[1]->y(), list[0]->y());
+                QCOMPARE(list[2]->y() == list[0]->y(), w > 500);
+                QCOMPARE(qobject_cast<QScrollArea *>(pages->currentWidget())->horizontalScrollBar()->maximum(), 0);
+                if (!dir.isEmpty())
+                    captureDesktop(dialog, dir + QString("/cards-%1-%2.png").arg(theme).arg(w));
+            }
+        }
+        dialog->resize(1040, 720);
+        QTest::qWait(30);
+        QTimer::singleShot(0, [dir] {
+            auto *editor = QApplication::activeModalWidget();
+            QVERIFY(editor);
+            const auto cleanup = qScopeGuard([editor] { editor->close(); });
+            QVERIFY(editor->windowFlags().testFlag(Qt::FramelessWindowHint));
+            auto *id = editor->findChild<QLineEdit *>("adapterId");
+            QVERIFY(id->isReadOnly());
+            QCOMPARE(id->text(), "names");
+            if (!dir.isEmpty())
+                captureDesktop(editor, dir + "/adapter-replace.png");
+        });
+        cards()[0]->findChild<QToolButton *>("adapterReplace")->click();
+        auto unload = [&](bool confirm) {
+            QTimer::singleShot(0, [confirm] {
+                auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(box);
+                for (auto *button : box->buttons())
+                    if (button->text() == (confirm ? "卸载" : "取消")) {
+                        button->click();
+                        return;
+                    }
+                box->reject();
+            });
+            cards()[0]->findChild<QToolButton *>("adapterRemove")->click();
+        };
+        auto first = data.first();
+        unload(false);
+        QCOMPARE(deleted, 0);
+        unload(true);
+        QTRY_COMPARE(cards().size(), 2);
+        QCOMPARE(deleted, 1);
+        QVERIFY(saved().validationError().contains("卸载"));
+        data.prepend(first);
+        refresh->click();
+        QTRY_COMPARE(cards().size(), 3);
+        QVERIFY(saved().validationError().contains("卸载"));
+        cards()[0]->click();
+        QVERIFY(saved().validationError().isEmpty());
+        window.session()->softPromptUnloaded(settings.engine.modelsUrl(), "medical");
+        QVERIFY(saved().validationError().isEmpty());
+        window.session()->softPromptUnloaded(settings.engine.modelsUrl(), "names");
+        QVERIFY(saved().validationError().contains("卸载"));
+        cards()[0]->click();
+        status = 405;
+        unload(true);
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(!create->isEnabled());
+        status = 404;
+        refresh->click();
+        auto *manual = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
+        QTRY_VERIFY(manual->isVisible());
+        QCOMPARE(manual->text(), "names");
+        status = 403;
+        refresh->click();
+        QTRY_VERIFY(!manual->isVisible());
+        const auto before = requests;
+        window.setRuntimeOverrides("https://api.openai.com", {}, false, false);
+        QVERIFY(!refresh->isEnabled() && !create->isEnabled());
+        QCOMPARE(requests, before);
     }
     void liveAhaSoftPrompt()
     {
@@ -688,7 +1006,7 @@ class UiTest final : public QObject
         auto *dialog = window.settingsWindow();
         dialog->resize(1040, 720);
         dialog->show();
-        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *name = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
         auto *toggle = dialog->findChild<QCheckBox *>("transcription/soft_prompt/send");
         auto *button = dialog->findChild<QPushButton *>("verifyConfig");
         auto *result = dialog->findChild<QLabel *>("verificationResult");
@@ -704,10 +1022,11 @@ class UiTest final : public QObject
             }
         };
         toggle->click();
+        name->setText("names");
         verify("已回显软提示词 names", "names");
-        name->setEditText("unknown");
+        name->setText("unknown");
         verify("未找到", "unknown");
-        name->setEditText("names");
+        name->setText("names");
         verify("已回显软提示词 names", "retry");
         toggle->click();
         verify("服务端已接受配置。", "disabled");
@@ -724,22 +1043,22 @@ class UiTest final : public QObject
         QVERIFY(dialog->isVisible());
         QVERIFY(!dialog->windowFlags().testFlag(Qt::WindowStaysOnTopHint));
         auto *pages = dialog->findChild<QStackedWidget *>("settingsPages");
-        QCOMPARE(pages->count(), 7);
+        QCOMPARE(pages->count(), 8);
         auto *picker = dialog->findChild<QComboBox *>("pagePicker");
         dialog->resize(520, 480);
         QTRY_VERIFY(picker->isVisible());
         picker->setCurrentIndex(2);
         QCOMPARE(pages->currentIndex(), 2);
         auto *toggle = dialog->findChild<QCheckBox *>("transcription/soft_prompt/send");
-        auto *name = dialog->findChild<QComboBox *>("transcription/soft_prompt");
+        auto *name = dialog->findChild<QLineEdit *>("transcription/soft_prompt");
         QVERIFY(!toggle->isChecked());
         QVERIFY(!name->isEnabled());
         QVERIFY(!name->isVisible());
-        QCOMPARE(name->currentText(), "names");
+        QVERIFY(name->text().isEmpty());
         toggle->click();
         QVERIFY(name->isEnabled());
-        QVERIFY(name->isVisible());
-        name->setEditText("team");
+        QVERIFY(!name->isVisible());
+        name->setText("team");
         QSettings store;
         auto load = [&] { return aha::AppSettings::load(store); };
         QCOMPARE(load().engine.realtimeOptions["transcription"].toObject()["soft_prompt"].toString(), "team");
@@ -753,9 +1072,9 @@ class UiTest final : public QObject
         QVERIFY(!name->isEnabled());
         window.setRuntimeOverrides({}, {}, false, false);
         QVERIFY(name->isEnabled());
-        name->setEditText("invalid name");
+        name->setText("invalid name");
         QVERIFY(!load().validate().isEmpty());
-        name->setEditText("team");
+        name->setText("team");
         toggle->click();
         QVERIFY(!load().engine.realtimeOptions.contains("transcription"));
         dialog->close();
@@ -764,12 +1083,12 @@ class UiTest final : public QObject
         QCOMPARE(saved.settingsSize, QSize(520, 480));
         aha::SettingsWindow restored(saved);
         QCOMPARE(restored.findChild<QStackedWidget *>("settingsPages")->currentIndex(), 2);
-        QCOMPARE(restored.findChild<QComboBox *>("transcription/soft_prompt")->currentText(), "team");
+        QCOMPARE(restored.findChild<QLineEdit *>("transcription/soft_prompt")->text(), "team");
     }
     void promptEditorsCollapseWithoutLosingDrafts()
     {
         aha::AppSettings settings;
-        settings.settingsPage = 2;
+        settings.settingsPage = 3;
         aha::SettingsWindow dialog(settings);
         QSignalSpy changes(&dialog, &aha::SettingsWindow::realtimeChanged);
         dialog.show();
@@ -888,7 +1207,16 @@ class UiTest final : public QObject
                     pages->setCurrentIndex(i);
                     QCoreApplication::processEvents();
                     auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
-                    QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+                    auto overflow = [&] {
+                        return QString("%1 %2 width=%3 viewport=%4 content=%5 overflow=%6")
+                            .arg(theme, scroll->accessibleName())
+                            .arg(w)
+                            .arg(scroll->viewport()->width())
+                            .arg(scroll->widget()->width())
+                            .arg(scroll->horizontalScrollBar()->maximum());
+                    };
+                    QTRY_VERIFY2_WITH_TIMEOUT(scroll->horizontalScrollBar()->maximum() == 0, qPrintable(overflow()),
+                                              600);
                     QCOMPARE(dialog.width(), w);
                     QCOMPARE(dialog.findChild<QComboBox *>("pagePicker")->isVisible(), w < 880);
                     if (!captures.isEmpty())
@@ -916,7 +1244,7 @@ class UiTest final : public QObject
         enginePage->ensureWidgetVisible(model);
         QVERIFY(enginePage->viewport()->rect().contains(
             QRect(model->mapTo(enginePage->viewport(), QPoint()), model->size())));
-        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(5);
+        window.settingsWindow()->findChild<QStackedWidget *>("settingsPages")->setCurrentIndex(6);
         auto *toggle = window.settingsWindow()->findChild<QCheckBox *>("cacheEnabled");
         toggle->setFocus();
         QTest::keyClick(toggle, Qt::Key_Space);
@@ -949,7 +1277,7 @@ class UiTest final : public QObject
             const int engineHeight = dialog.height();
             QVERIFY(engineHeight >= qMin(720, dialog.screen()->availableSize().height() - 56));
             auto *tabs = dialog.findChild<QStackedWidget *>("settingsPages");
-            for (int tab : {1, 2, 3, 4, 5, 6, 0}) {
+            for (int tab : {1, 2, 3, 4, 5, 6, 7, 0}) {
                 tabs->setCurrentIndex(tab);
                 QTest::qWait(20);
                 QCOMPARE(dialog.height(), engineHeight);
@@ -1227,6 +1555,36 @@ class UiTest final : public QObject
     }
 
   private:
+    static void verifyWindowFrame(QWidget &dialog, bool dark)
+    {
+        QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
+        QVERIFY(dialog.testAttribute(Qt::WA_TranslucentBackground));
+        if (QApplication::platformName() == "xcb")
+            QTRY_COMPARE(dialog.windowHandle()->frameMargins(), QMargins());
+        const auto image = dialog.grab().toImage();
+        for (auto point : {image.rect().topLeft(), image.rect().topRight(), image.rect().bottomLeft(),
+                           image.rect().bottomRight()})
+            QCOMPARE(image.pixelColor(point).alpha(), 0);
+        const int x = image.width() / 2;
+        const auto dpr = image.devicePixelRatio();
+        const auto shadow = image.pixelColor(x, qRound(5 * dpr));
+        QVERIFY(shadow.alpha() > 0 && shadow.alpha() < 50);
+        QCOMPARE(shadow.lightness() > 128, dark);
+        QCOMPARE(image.pixelColor(x, qRound(7 * dpr)), aha::theme(dark).border);
+        QCOMPARE(image.pixelColor(x, qRound(11 * dpr)), aha::theme(dark).background);
+    }
+
+    static void captureDesktop(QWidget *window, const QString &path)
+    {
+        const auto dpr = window->devicePixelRatioF();
+        QPixmap canvas((window->size() + QSize(42, 42)) * dpr);
+        canvas.setDevicePixelRatio(dpr);
+        canvas.fill(window->property("theme") == "abyssus" ? QColor("#282F35") : QColor("#F1F0EB"));
+        QPainter p(&canvas);
+        p.drawPixmap(21, 21, window->grab());
+        p.end();
+        canvas.save(path);
+    }
     static void verifySettingsGeometry(QDialog *dialog)
     {
         QVERIFY(dialog->width() >= qMin(1040, dialog->screen()->availableSize().width() - 16));
