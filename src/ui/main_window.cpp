@@ -75,14 +75,14 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     setMinimumSize(360, 220);
     resize(expandedSize_);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setContentsMargins(4, 4, 4, 4);
     // Mode-specific bounds below own the native window minimum, not stale layout hints.
     outer->setSizeConstraint(QLayout::SetNoConstraint);
     auto *shell = new QFrame(this);
     shell->setObjectName("shell");
     outer->addWidget(shell);
     auto *layout = new QVBoxLayout(shell);
-    layout->setContentsMargins(11, 11, 11, 11);
+    layout->setContentsMargins(7, 7, 7, 7);
     layout->setSpacing(0);
     header_ = new QWidget(shell);
     header_->setFixedHeight(38);
@@ -648,7 +648,10 @@ void MainWindow::toggleCompact()
     const QRect old = geometry();
     compact_ = !compact_;
     auto *shellLayout = findChild<QFrame *>("shell")->layout();
-    shellLayout->setContentsMargins(11, compact_ ? 5 : 11, 11, compact_ ? 5 : 11);
+    const int inset = compact_ ? 2 : 4;
+    layout()->setContentsMargins(inset, inset, inset, inset);
+    const int vertical = (compact_ ? 5 : 11) - inset;
+    shellLayout->setContentsMargins(11 - inset, vertical, 11 - inset, vertical);
     header_->setFixedHeight(compact_ ? 32 : 38);
     if (compact_) {
         expandedSize_ = size();
@@ -968,6 +971,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 void MainWindow::paintEvent(QPaintEvent *event)
 {
     QWidget::paintEvent(event);
+    paintWindowShadow(this);
     if (firstPaint_) {
         firstPaint_ = false;
         QTimer::singleShot(0, this, [this] { emit firstFrameRendered(); });

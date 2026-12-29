@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QPalette>
 
+class QWidget;
 namespace aha
 {
 // ABYSSUS · VALLUM semantic tokens; both themes share geometry and behavior.
@@ -21,4 +22,5 @@ QString themeStyleSheet(bool dark);
 QString assetPath(const QString &name, bool dark);
 QIcon uiIcon(const QString &name, bool dark);
 void initializeUiResources();
+void paintWindowShadow(QWidget *window);
 } // namespace aha

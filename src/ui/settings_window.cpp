@@ -243,7 +243,7 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
 void SettingsWindow::buildShell()
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
+    root->setContentsMargins(7, 7, 7, 7);
     root->setSizeConstraint(QLayout::SetNoConstraint);
     shell_ = new QFrame(this);
     shell_->setObjectName("settingsShell");
@@ -404,6 +404,7 @@ void SettingsWindow::buildShell()
     actions->addWidget(inspect_);
     undo_ = action("撤销更改", "undoAudio");
     apply_ = action("应用", "applyAudio");
+    apply_->setMinimumWidth(86);
     actions->addWidget(undo_);
     actions->addWidget(apply_);
     connect(undo_, &QPushButton::clicked, this, &SettingsWindow::undoAudio);
@@ -1211,7 +1212,7 @@ void SettingsWindow::showSaveStatus(QSettings::Status status)
 void SettingsWindow::updateLayout()
 {
     const bool compact = width() < 880;
-    const int margin = compact ? 16 : 40;
+    const int margin = (compact ? 16 : 40) - layout()->contentsMargins().left();
     const bool library = pages_->currentIndex() == Soft;
     reloadAdapters_->setVisible(library);
     addAdapter_->setVisible(library);
@@ -1228,14 +1229,14 @@ void SettingsWindow::updateLayout()
     sidebar_->setVisible(!compact);
     pagePicker_->setVisible(compact);
     title_->setVisible(!compact);
-    header_->setFixedHeight(compact ? 60 : 68);
+    header_->setFixedHeight(compact ? 56 : 64);
     header_->layout()->setContentsMargins(margin, 8, margin, compact ? 8 : 16);
     for (int i = 0; i < pages_->count(); ++i) {
         auto *scroll = static_cast<QScrollArea *>(pages_->widget(i));
         scroll->widget()->layout()->setContentsMargins(margin, 8, margin, i == Audio ? 12 : 32);
     }
     choices_->setDirection(width() < 520 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    footer_->layout()->setContentsMargins(margin, 12, margin, 12);
+    footer_->layout()->setContentsMargins(margin, 9, margin, 9);
     inspect_->setText(width() < 580 ? "详情" : "查看会话配置");
     inspect_->setAccessibleName("查看会话配置");
     showSaveStatus(saveStatus_);
@@ -1296,7 +1297,7 @@ void SettingsWindow::updateFrame()
     maximize_->setToolTip(description);
     maximize_->update();
     // Keep transparent resize targets above the frame and its contents.
-    constexpr int edge = 4, corner = 9;
+    constexpr int edge = 10, corner = 15;
     for (auto *grip : grips_) {
         grip->setVisible(!isMaximized());
         const Qt::Edges edges(grip->property("resizeEdge").toInt());
@@ -1320,12 +1321,20 @@ void SettingsWindow::changeEvent(QEvent *event)
 {
     QDialog::changeEvent(event);
     if (event->type() == QEvent::WindowStateChange) {
+        const int inset = isMaximized() ? 0 : 7;
+        layout()->setContentsMargins(inset, inset, inset, inset);
+        layout()->activate();
         shell_->setStyleSheet(isMaximized() ? QStringLiteral("QFrame#settingsShell { border: 0; border-radius: 0; }")
                                             : QString());
         updateFrame();
     }
 }
 
+void SettingsWindow::paintEvent(QPaintEvent *event)
+{
+    QDialog::paintEvent(event);
+    paintWindowShadow(this);
+}
 void SettingsWindow::resizeEvent(QResizeEvent *event)
 {
     QDialog::resizeEvent(event);

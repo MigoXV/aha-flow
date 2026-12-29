@@ -4,6 +4,8 @@
 #include <QRawFont>
 #include <QResource>
 #include <QPainter>
+#include <QWidget>
+#include <QLayout>
 #include <QSvgRenderer>
 
 static void registerUiResources()
@@ -43,6 +45,26 @@ void initializeUiResources()
         return true;
     }();
     Q_UNUSED(initialized);
+}
+
+void paintWindowShadow(QWidget *window)
+{
+    const int inset = window->layout()->contentsMargins().left();
+    if (!inset)
+        return;
+    // Paint only a few translucent contours. No offscreen copy of the animated window.
+    const bool dark = window->property("theme") == "abyssus";
+    QPainter p(window);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    QColor shade = dark ? theme(true).text : QColor(Qt::black);
+    const qreal y = dark ? 0. : inset * .2;
+    for (int i = 0; i < inset; ++i) {
+        shade.setAlphaF((dark ? .075 : .14) * (2 * i + 1) / (inset * inset));
+        const int radius = 8 + inset - i;
+        p.setBrush(shade);
+        p.drawRoundedRect(QRectF(window->rect()).adjusted(i, i + y, -i, -i), radius, radius);
+    }
 }
 
 const Theme &theme(bool dark)

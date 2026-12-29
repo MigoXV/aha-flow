@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPainter>
 #include <QProgressBar>
 #include <QRawFont>
 #include <QScrollBar>
@@ -77,8 +78,12 @@ class UiTest final : public QObject
                                image.rect().bottomRight()})
                 QCOMPARE(image.pixelColor(point).alpha(), 0);
             const int x = image.width() / 2;
-            QCOMPARE(image.pixelColor(x, 0), aha::theme(dark).border);
-            QCOMPARE(image.pixelColor(x, qRound(4 * image.devicePixelRatio())), aha::theme(dark).background);
+            const auto dpr = image.devicePixelRatio();
+            const auto shadow = image.pixelColor(x, qRound(5 * dpr));
+            QVERIFY(shadow.alpha() > 0 && shadow.alpha() < 50);
+            QCOMPARE(shadow.lightness() > 128, dark);
+            QCOMPARE(image.pixelColor(x, qRound(7 * dpr)), aha::theme(dark).border);
+            QCOMPARE(image.pixelColor(x, qRound(11 * dpr)), aha::theme(dark).background);
         }
         const auto corner = Qt::BottomEdge | Qt::RightEdge;
         auto *grip = dialog.childAt(dialog.rect().bottomRight());
@@ -356,7 +361,7 @@ class UiTest final : public QObject
                 d.resize(w, 720);
                 QCoreApplication::processEvents();
                 if (!dir.isEmpty())
-                    d.grab().save(dir + QString("/vad-%1-%2.png").arg(name).arg(w));
+                    captureDesktop(&d, dir + QString("/vad-%1-%2.png").arg(name).arg(w));
             }
             QTimer::singleShot(0, [dir, name] {
                 auto *zoom = QApplication::activeModalWidget();
@@ -865,7 +870,7 @@ class UiTest final : public QObject
                 QCOMPARE(list[2]->y() == list[0]->y(), w > 500);
                 QCOMPARE(qobject_cast<QScrollArea *>(pages->currentWidget())->horizontalScrollBar()->maximum(), 0);
                 if (!dir.isEmpty())
-                    dialog->grab().save(dir + QString("/cards-%1-%2.png").arg(theme).arg(w));
+                    captureDesktop(dialog, dir + QString("/cards-%1-%2.png").arg(theme).arg(w));
             }
         }
         dialog->resize(1040, 720);
@@ -1482,6 +1487,15 @@ class UiTest final : public QObject
     }
 
   private:
+    static void captureDesktop(QWidget *window, const QString &path)
+    {
+        QPixmap canvas(window->size() + QSize(42, 42));
+        canvas.fill(window->property("theme") == "abyssus" ? QColor("#282F35") : QColor("#F1F0EB"));
+        QPainter p(&canvas);
+        p.drawPixmap(21, 21, window->grab());
+        p.end();
+        canvas.save(path);
+    }
     static void verifySettingsGeometry(QDialog *dialog)
     {
         QVERIFY(dialog->width() >= qMin(1040, dialog->screen()->availableSize().width() - 16));
