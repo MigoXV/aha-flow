@@ -550,6 +550,8 @@ void MainWindow::requestExit()
 {
     if (closing_)
         return;
+    if (!settingsWindow_->confirmClose())
+        return;
     closing_ = true;
     if (tray_)
         tray_->hide();
@@ -632,7 +634,8 @@ void MainWindow::showSettings(bool visible)
         settingsWindow_->activateWindow();
         modelsTimer_->start();
     } else {
-        settingsWindow_->hide();
+        if (!settingsWindow_->close())
+            return;
         modelsTimer_->stop();
     }
 }

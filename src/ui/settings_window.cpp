@@ -1,5 +1,7 @@
 #include "ui/settings_window.h"
 #include "ui/theme.h"
+#include "vad_editor.h"
+#include <QMessageBox>
 #include "network/realtime_client.h"
 #include "ui/widgets.h"
 
@@ -154,6 +156,42 @@ QPushButton *action(const QString &name, const char *id)
     return button;
 }
 
+bool audioField(const QString &key)
+{
+    return key == "__vad" || key == "__noise" || key == "__fireRed" || key.startsWith("turn_detection/") ||
+           key.startsWith("noise_reduction/");
+}
+QJsonObject audioFields(const QJsonObject &draft)
+{
+    QJsonObject audio;
+    for (auto it = draft.begin(); it != draft.end(); ++it)
+        if (audioField(it.key()))
+            audio.insert(it.key(), it.value());
+    return audio;
+}
+QJsonObject wireOptions(const QJsonObject &draft);
+
+QVBoxLayout *foldout(QVBoxLayout *parent, const QString &title, const char *id, bool open)
+{
+    auto *button = action(title, id);
+    button->setCheckable(true);
+    button->setChecked(open);
+    auto *container = new QWidget;
+    auto *layout = new QVBoxLayout(container);
+    layout->setContentsMargins(0, 0, 0, 0);
+    parent->addWidget(button);
+    parent->addWidget(container);
+    auto update = [=](bool expanded) {
+        container->setVisible(expanded);
+        button->setText(title + (expanded ? "   ⌃" : "   ⌄"));
+    };
+    button->setStyleSheet("QPushButton,QPushButton:checked {text-align:left; padding:0; "
+                          "background:transparent;border:none;border-top:1px solid palette(mid);border-radius:0;}");
+    update(open);
+    QObject::connect(button, &QPushButton::toggled, container, update);
+    return layout;
+}
+
 enum Page { Engine, Recognition, Prompts, Audio, Correction, Cache, Appearance };
 
 QVBoxLayout *body(QStackedWidget *pages, Page page)
@@ -176,6 +214,7 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
     buildShell();
     buildEngine(settings);
     buildRecognition(settings.engine);
+    appliedAudio_ = audioFields(realtimeDraft_);
     buildPreferences(settings);
     for (Qt::Edges edges :
          QList<Qt::Edges>{Qt::LeftEdge, Qt::RightEdge, Qt::TopEdge, Qt::BottomEdge, Qt::TopEdge | Qt::LeftEdge,
@@ -294,11 +333,22 @@ void SettingsWindow::buildShell()
             emit verifyRequested();
     });
     main->addWidget(header_);
+    banner_ = new QFrame;
+    banner_->setObjectName("verificationBanner");
+    auto *note = new QHBoxLayout(banner_);
     verification_ = label({}, this, true);
     verification_->setObjectName("verificationResult");
     verification_->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-    verification_->hide();
-    main->addWidget(verification_);
+    note->addWidget(verification_, 1);
+    auto *dismiss = new QToolButton;
+    dismiss->setObjectName("dismissVerification");
+    dismiss->setAccessibleName("关闭验证结果");
+    dismiss->setProperty("iconName", "close");
+    dismiss->setFixedSize(32, 32);
+    note->addWidget(dismiss);
+    connect(dismiss, &QToolButton::clicked, this, [this] { setVerificationMessage({}); });
+    banner_->hide();
+    main->addWidget(banner_);
     pages_ = new QStackedWidget;
     pages_->setObjectName("settingsPages");
     pages_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
@@ -346,7 +396,13 @@ void SettingsWindow::buildShell()
     actions->addWidget(retry_);
     connect(retry_, &QPushButton::clicked, this, &SettingsWindow::retrySave);
     actions->addWidget(inspect_);
-    auto *done = action("完成", "settingsDone");
+    undo_ = action("撤销更改", "undoAudio");
+    apply_ = action("应用", "applyAudio");
+    actions->addWidget(undo_);
+    actions->addWidget(apply_);
+    connect(undo_, &QPushButton::clicked, this, &SettingsWindow::undoAudio);
+    connect(apply_, &QPushButton::clicked, this, &SettingsWindow::applyAudio);
+    auto *done = done_ = action("完成", "settingsDone");
     done->setAccessibleName("完成设置");
     done->setMinimumWidth(88);
     actions->addWidget(done);
@@ -358,6 +414,8 @@ void SettingsWindow::buildShell()
         buttons->button(i)->setChecked(true);
         pagePicker_->setCurrentIndex(i);
         title_->setText(titles[i]);
+        if (vadEditor_)
+            vadEditor_->stop();
         updateLayout();
     });
     QWidget::setTabOrder(buttons->button(Appearance), pagePicker_);
@@ -451,14 +509,14 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
             auto entry = realtimeDraft_.value(path).toObject();
             entry.insert("enabled", enabled);
             realtimeDraft_.insert(path, entry);
-            rebuildRealtimeOptions();
+            optionEdited(path);
         });
     };
     const auto setValue = [this](const QString &path, QJsonValue value) {
         auto entry = realtimeDraft_.value(path).toObject();
         entry.insert("value", value);
         realtimeDraft_.insert(path, entry);
-        rebuildRealtimeOptions();
+        optionEdited(path);
     };
     const auto numeric = [this, initial, optional, setValue](QVBoxLayout *layout, const QString &title,
                                                              const QString &path, int minimum, int maximum,
@@ -513,21 +571,36 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
         layout->addWidget(field(title, combo, this));
         connect(combo, &QComboBox::currentIndexChanged, this, [this, combo, key] {
             realtimeDraft_.insert(key, combo->currentData().toString());
-            rebuildRealtimeOptions();
+            optionEdited(key);
         });
         return combo;
     };
     auto *vad = body(pages_, Audio);
-    section(vad, "语音活动检测");
+    vad->setSpacing(6);
+    vadEditor_ = new VadEditor;
+    vad->addWidget(vadEditor_);
     const auto wireVad = settings.realtimeOptions.value("turn_detection");
-    auto *vadMode = mode(vad, QStringLiteral("断句方式"), "__vad",
-                         {"不发送 · 服务端设置", "音量断句", "语义断句", "关闭 · 手动提交"},
-                         {"omit", "server_vad", "semantic_vad", "off"},
+    const auto post = wireVad.toObject().value("post_processing");
+    if (post.isObject() && !realtimeDraft_.contains("__vad"))
+        realtimeDraft_["__vad"] = "firered";
+    auto params = VadPostProcessing::fromJson(realtimeDraft_.value("__fireRed").toObject(post.toObject()));
+    realtimeDraft_["__fireRed"] = params.json();
+    vadEditor_->setParameters(params);
+    auto *other = foldout(vad, "其他断句方式", "otherModes", !post.isObject() && !wireVad.isUndefined());
+    auto *vadMode = mode(other, QStringLiteral("断句方式"), "__vad",
+                         {"不发送 · 服务端设置", "音量断句", "语义断句", "关闭 · 手动提交", "FireRedVAD · AHA"},
+                         {"omit", "server_vad", "semantic_vad", "off", "firered"},
                          wireVad.isNull() ? "off" : wireVad.toObject().value("type").toString("omit"));
     auto *server = new QWidget;
     auto *serverLayout = new QVBoxLayout(server);
     serverLayout->setContentsMargins(0, 0, 0, 0);
-    vad->addWidget(server);
+    other->addWidget(server);
+    connect(vadEditor_, &VadEditor::customChanged, this,
+            [vadMode](bool enabled) { vadMode->setCurrentIndex(vadMode->findData(enabled ? "firered" : "omit")); });
+    connect(vadEditor_, &VadEditor::edited, this, [this] {
+        realtimeDraft_["__fireRed"] = vadEditor_->parameters();
+        optionEdited("__fireRed");
+    });
     numeric(serverLayout, QStringLiteral("触发阈值"), "turn_detection/threshold", 0, 100, 50, 100, "");
     numeric(serverLayout, QStringLiteral("句首前置音频"), "turn_detection/prefix_padding_ms", 0, 5000, 300, 1, " ms");
     numeric(serverLayout, QStringLiteral("结束静音时长"), "turn_detection/silence_duration_ms", 100, 10000, 500, 1,
@@ -535,7 +608,7 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
     auto *semantic = new QWidget;
     auto *semanticLayout = new QVBoxLayout(semantic);
     semanticLayout->setContentsMargins(0, 0, 0, 0);
-    vad->addWidget(semantic);
+    other->addWidget(semantic);
     const auto steppedSlider = [this, initial, optional, setValue](QVBoxLayout *layout, const QString &title,
                                                                    const QString &path, const QStringList &labels,
                                                                    const QStringList &values, const QString &fallback) {
@@ -680,8 +753,7 @@ void SettingsWindow::buildRecognition(const EngineConfig &settings)
         realtimeDraft_.insert("logprobs", QJsonObject{{"enabled", enabled}, {"value", true}});
         rebuildRealtimeOptions();
     });
-    auto *noise = vad;
-    section(noise, "输入降噪");
+    auto *noise = foldout(vad, "输入降噪", "noiseModes", settings.realtimeOptions.contains("noise_reduction"));
     const auto wireNoise = settings.realtimeOptions.value("noise_reduction");
     auto *noiseMode = mode(noise, QStringLiteral("降噪方式"), "__noise",
                            {"不发送 · 服务端设置", "关闭", "近场 · 耳麦", "远场 · 会议麦克风"},
@@ -789,12 +861,14 @@ void SettingsWindow::buildPreferences(const AppSettings &settings)
     appearance->addWidget(
         label(QStringLiteral("版本信息 · aha-flow v%1").arg(QCoreApplication::applicationVersion()), this, true));
 }
-void SettingsWindow::rebuildRealtimeOptions()
+namespace
+{
+QJsonObject wireOptions(const QJsonObject &draft)
 {
     QJsonObject options, transcription, detection, noise;
-    const QString vad = realtimeDraft_.value("__vad").toString("omit");
-    const QString reduction = realtimeDraft_.value("__noise").toString("omit");
-    for (auto it = realtimeDraft_.begin(); it != realtimeDraft_.end(); ++it) {
+    const QString vad = draft.value("__vad").toString("omit");
+    const QString reduction = draft.value("__noise").toString("omit");
+    for (auto it = draft.begin(); it != draft.end(); ++it) {
         const auto entry = it.value().toObject();
         if (!entry.value("enabled").toBool())
             continue;
@@ -815,6 +889,9 @@ void SettingsWindow::rebuildRealtimeOptions()
         options.insert("transcription", transcription);
     if (vad == "off")
         options.insert("turn_detection", QJsonValue::Null);
+    else if (vad == "firered")
+        options.insert("turn_detection",
+                       QJsonObject{{"type", "server_vad"}, {"post_processing", draft.value("__fireRed")}});
     else if (vad != "omit") {
         detection.insert("type", vad);
         options.insert("turn_detection", detection);
@@ -825,7 +902,118 @@ void SettingsWindow::rebuildRealtimeOptions()
         noise.insert("type", reduction);
         options.insert("noise_reduction", noise);
     }
-    emit realtimeChanged(options, realtimeDraft_, realtimeDraft_.value("__language").toString("single"));
+    return options;
+}
+} // namespace
+
+void SettingsWindow::rebuildRealtimeOptions()
+{
+    auto saved = realtimeDraft_;
+    // Other pages autosave independently of the audio preview.
+    for (auto it = appliedAudio_.begin(); it != appliedAudio_.end(); ++it)
+        saved.insert(it.key(), it.value());
+    emit realtimeChanged(wireOptions(saved), saved, saved.value("__language").toString("single"));
+}
+void SettingsWindow::optionEdited(const QString &path)
+{
+    if (restoring_)
+        return;
+    if (!audioField(path)) {
+        rebuildRealtimeOptions();
+        return;
+    }
+    resetVerification();
+    refreshAudio();
+    showSaveStatus(saveStatus_);
+}
+void SettingsWindow::refreshAudio()
+{
+    const bool custom = realtimeDraft_.value("__vad") == "firered";
+    vadEditor_->setEditing(custom);
+    EngineConfig config;
+    config.baseUrl = runtimeAddress_.isEmpty() ? controls_.address->currentText() : runtimeAddress_;
+    config.enableAha = controls_.enableAha->isChecked();
+    vadEditor_->setAvailable(config.usesAha());
+    undo_->setEnabled(audioDirty());
+    apply_->setEnabled(audioDirty() && (!custom || (config.usesAha() &&
+                                                    VadPostProcessing::validate(vadEditor_->parameters()).isEmpty())));
+}
+bool SettingsWindow::audioDirty() const
+{
+    return appliedAudio_ != audioFields(realtimeDraft_);
+}
+bool SettingsWindow::applyAudio()
+{
+    if (!audioDirty())
+        return true;
+    if (!apply_->isEnabled()) {
+        pages_->setCurrentIndex(Audio);
+        setVerificationMessage("请先检查断句参数和 AHA 设置。");
+        return false;
+    }
+    const auto old = appliedAudio_;
+    appliedAudio_ = audioFields(realtimeDraft_);
+    rebuildRealtimeOptions();
+    if (saveStatus_ != QSettings::NoError) {
+        appliedAudio_ = old;
+        rebuildRealtimeOptions();
+        refreshAudio();
+        return false;
+    }
+    refreshAudio();
+    showSaveStatus(saveStatus_);
+    return true;
+}
+void SettingsWindow::undoAudio()
+{
+    restoring_ = true;
+    for (auto it = appliedAudio_.begin(); it != appliedAudio_.end(); ++it) {
+        const auto &path = it.key();
+        if (path == "__fireRed") {
+            vadEditor_->setParameters(VadPostProcessing::fromJson(it.value().toObject()));
+        } else if (auto *mode = findChild<QComboBox *>(path)) {
+            mode->setCurrentIndex(mode->findData(it.value().toString()));
+        } else {
+            const auto entry = it.value().toObject();
+            if (auto *toggle = findChild<QCheckBox *>(path + "/send"))
+                toggle->setChecked(entry.value("enabled").toBool());
+            if (auto *slider = findChild<QSlider *>(path)) {
+                const auto val = entry.value("value");
+                if (path.endsWith("eagerness"))
+                    slider->setValue(QStringList{"low", "medium", "high", "auto"}.indexOf(val.toString()));
+                else
+                    slider->setValue(qRound(val.toDouble() * (path.endsWith("_ms") ? 1 : 100)));
+            }
+        }
+        realtimeDraft_[path] = it.value();
+    }
+    restoring_ = false;
+    optionEdited("__vad");
+}
+bool SettingsWindow::confirmClose()
+{
+    if (!audioDirty())
+        return true;
+    QMessageBox box(QMessageBox::Question, "断句与降噪", "应用断句与降噪的更改？", QMessageBox::NoButton, this);
+    box.setInformativeText("放弃后将恢复上一次应用的设置。");
+    auto *save = box.addButton("应用", QMessageBox::AcceptRole);
+    auto *discard = box.addButton("放弃", QMessageBox::DestructiveRole);
+    auto *cancel = box.addButton("取消", QMessageBox::RejectRole);
+    box.setEscapeButton(cancel);
+    box.setDefaultButton(cancel);
+    box.exec();
+    if (box.clickedButton() == save)
+        return applyAudio();
+    if (box.clickedButton() == discard) {
+        undoAudio();
+        return true;
+    }
+    return false;
+}
+void SettingsWindow::done(int result)
+{
+    if (confirmClose())
+        QDialog::done(result);
 }
 void SettingsWindow::setSessionConfiguration(const QJsonObject &requested, const QJsonObject &effective)
 {
@@ -836,7 +1024,7 @@ void SettingsWindow::setSessionConfiguration(const QJsonObject &requested, const
 void SettingsWindow::setVerificationMessage(const QString &message)
 {
     verification_->setText(message);
-    verification_->setVisible(!message.isEmpty() && pages_->currentIndex() <= Audio);
+    banner_->setVisible(!message.isEmpty() && pages_->currentIndex() <= Audio);
 }
 
 void SettingsWindow::resetVerification()
@@ -858,12 +1046,20 @@ void SettingsWindow::resetVerification()
 void SettingsWindow::verify(const EngineConfig &config)
 {
     resetVerification();
+    EngineConfig candidate = config;
+    if (pages_->currentIndex() == Audio) {
+        candidate.realtimeOptions = wireOptions(realtimeDraft_);
+        if (realtimeDraft_["__vad"] == "firered" && !candidate.usesAha()) {
+            setVerificationMessage("自定义断句需要启用 AHA 扩展协议。");
+            return;
+        }
+    }
     verify_->setText("取消验证");
     setVerificationMessage("正在验证配置，不会采集音频。");
     probe_ = new RealtimeClient(this);
     connect(probe_, &RealtimeClient::ready, this, [this] { finishVerification({}); });
     connect(probe_, &RealtimeClient::failed, this, &SettingsWindow::finishVerification);
-    probe_->start(config);
+    probe_->start(candidate);
 }
 
 void SettingsWindow::finishVerification(const QString &error)
@@ -875,6 +1071,10 @@ void SettingsWindow::finishVerification(const QString &error)
     checkResponse_ = response;
     checkError_ = error;
     if (!error.isEmpty()) {
+        if (error.contains("post_processing")) {
+            setVerificationMessage("验证失败 · 请检查 FireRedVAD 参数及引擎支持情况。");
+            return;
+        }
         if (error.contains("session.audio.input.transcription.soft_prompt") || error.contains("软提示词")) {
             const QString hint =
                 error.contains("No soft prompt file")   ? "引擎未加载软提示词文件，请关闭此项或联系引擎管理员。"
@@ -889,6 +1089,15 @@ void SettingsWindow::finishVerification(const QString &error)
             const QString detail = error.section('\n', -1).left(80);
             setVerificationMessage("验证失败 · " + detail + "  请查看会话配置了解详情。");
         }
+        return;
+    }
+    const auto post = [](QJsonObject session) {
+        return session["audio"].toObject()["input"].toObject()["turn_detection"].toObject().value("post_processing");
+    };
+    const auto sent = post(request["session"].toObject());
+    if (sent.isObject() && pages_->currentIndex() == Audio) {
+        setVerificationMessage(sent == post(response) ? "服务端已回显 FireRedVAD 参数。"
+                                                      : "服务端未回显相同参数，无法确认后处理是否启用。");
         return;
     }
     const auto prompt = [](const QJsonObject &session) {
@@ -940,6 +1149,7 @@ void SettingsWindow::updateSoftPrompt()
     EngineConfig config;
     config.baseUrl = runtimeAddress_.isEmpty() ? controls_.address->currentText() : runtimeAddress_;
     config.enableAha = controls_.enableAha->isChecked();
+    refreshAudio();
     const bool available = config.usesAha();
     softToggle_->setEnabled(available);
     const bool editing = available && softToggle_->isChecked();
@@ -965,6 +1175,7 @@ void SettingsWindow::showSaveStatus(QSettings::Status status)
     retry_->setVisible(status != QSettings::NoError);
     const QString message = status == QSettings::AccessError       ? "保存失败，请检查配置目录的写入权限。"
                             : status == QSettings::FormatError     ? "保存失败，请检查配置文件格式。"
+                            : pages_->currentIndex() == Audio      ? (audioDirty() ? "尚未应用" : "下次识别时生效")
                             : pages_->currentIndex() == Appearance ? "自动保存 · 外观立即生效"
                                                                    : "自动保存 · 下次开始识别时生效";
     saveHint_->setText(width() < 520 && status != QSettings::NoError ? QStringLiteral("保存失败") : message);
@@ -977,8 +1188,14 @@ void SettingsWindow::updateLayout()
     const bool compact = width() < 880;
     const int margin = compact ? 16 : 40;
     verify_->setVisible(pages_->currentIndex() <= Audio);
-    verification_->setContentsMargins(margin, 8, margin, 8);
-    verification_->setVisible(!verification_->text().isEmpty() && pages_->currentIndex() <= Audio);
+    banner_->layout()->setContentsMargins(margin, 4, margin, 4);
+    const bool audio = pages_->currentIndex() == Audio;
+    done_->setVisible(!audio);
+    apply_->setVisible(audio);
+    undo_->setVisible(audio);
+    undo_->setText(width() < 560 ? "撤销" : "撤销更改");
+    inspect_->setVisible(!audio || width() >= 660);
+    banner_->setVisible(!verification_->text().isEmpty() && pages_->currentIndex() <= Audio);
     sidebar_->setVisible(!compact);
     pagePicker_->setVisible(compact);
     title_->setVisible(!compact);
@@ -986,7 +1203,7 @@ void SettingsWindow::updateLayout()
     header_->layout()->setContentsMargins(margin, 8, margin, compact ? 8 : 16);
     for (int i = 0; i < pages_->count(); ++i) {
         auto *scroll = static_cast<QScrollArea *>(pages_->widget(i));
-        scroll->widget()->layout()->setContentsMargins(margin, 8, margin, 32);
+        scroll->widget()->layout()->setContentsMargins(margin, 8, margin, i == Audio ? 12 : 32);
     }
     choices_->setDirection(width() < 520 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     footer_->layout()->setContentsMargins(margin, 12, margin, 12);
@@ -1075,7 +1292,7 @@ void SettingsWindow::changeEvent(QEvent *event)
     QDialog::changeEvent(event);
     if (event->type() == QEvent::WindowStateChange) {
         shell_->setStyleSheet(isMaximized() ? QStringLiteral("QFrame#settingsShell { border: 0; border-radius: 0; }")
-                                             : QString());
+                                            : QString());
         updateFrame();
     }
 }

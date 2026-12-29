@@ -100,6 +100,7 @@ QPalette themePalette(bool dark)
     const auto &t = theme(dark);
     QPalette p;
     p.setColor(QPalette::Window, t.background);
+    p.setColor(QPalette::Mid, t.border);
     p.setColor(QPalette::WindowText, t.text);
     p.setColor(QPalette::Base, t.surface);
     p.setColor(QPalette::AlternateBase, t.secondaryBackground);
@@ -119,6 +120,7 @@ QString themeStyleSheet(bool dark)
     const auto &t = theme(dark);
     QString css = QStringLiteral(R"(
         QWidget { color: @text; background: transparent; }
+        QDialog#vadZoomDialog, QDialog#adapterDialog, QMessageBox { background: @bg; }
         QFrame#shell, QFrame#settingsShell {
             background: @bg; border: 1px solid @border; border-radius: 8px;
         }
@@ -144,6 +146,8 @@ QString themeStyleSheet(bool dark)
         }
         QPushButton:hover { background: @hover; }
         QPushButton:focus { border: 1.5px solid @focus; }
+        QPushButton#applyAudio { background:@primary; color:@onPrimary; }
+        QPushButton#applyAudio:disabled {background:@subtle; color:@secondary;}
         QSlider::groove:horizontal { height: 4px; background: @border; border-radius: 2px; }
         QSlider::sub-page:horizontal { background: @strongAccent; border-radius: 2px; }
         QSlider::handle:horizontal { width: 14px; margin: -6px 0; background: @surface;
@@ -171,7 +175,7 @@ QString themeStyleSheet(bool dark)
         QMenu::item:disabled { color: @secondary; }
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
         QScrollArea#rail { border-right: 1px solid @border; }
-        QLabel#verificationResult { background: @subtle; color: @text; }
+        QFrame#verificationBanner, QLabel#verificationResult { background: @subtle; color: @text; }
         QWidget#settingsFooter { border-top: 1px solid @border; }
         QDialog#settingsDialog QPushButton { border-radius: 8px; padding: 0 16px; }
         QDialog#settingsDialog QPushButton#verifyConfig,

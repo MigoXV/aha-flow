@@ -17,6 +17,7 @@ class QVBoxLayout;
 namespace aha
 {
 class RealtimeClient;
+class VadEditor;
 struct SettingsControls {
     QComboBox *address, *models;
     QLineEdit *language, *apiKey, *correctionUrl, *cacheDirectory;
@@ -39,6 +40,8 @@ class SettingsWindow final : public QDialog
     void fitToContents();
     void verify(const EngineConfig &config);
     void resetVerification();
+    bool confirmClose();
+    void done(int result) override;
     void setRuntimeEngine(const QString &address);
     void showSaveStatus(QSettings::Status status);
     void setSessionConfiguration(const QJsonObject &requested, const QJsonObject &effective);
@@ -70,6 +73,16 @@ class SettingsWindow final : public QDialog
     void buildRecognition(const EngineConfig &engine);
     void buildPreferences(const AppSettings &settings);
     void rebuildRealtimeOptions();
+    void optionEdited(const QString &path);
+    void undoAudio();
+    bool applyAudio();
+    void refreshAudio();
+    bool audioDirty() const;
+    QJsonObject appliedAudio_;
+    VadEditor *vadEditor_ = nullptr;
+    QPushButton *done_, *apply_, *undo_;
+    QWidget *banner_;
+    bool restoring_ = false;
     void updateSoftPrompt();
     void watchScreen(QScreen *screen);
     void updateLayout();

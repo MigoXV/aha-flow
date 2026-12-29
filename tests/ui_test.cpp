@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QProgressBar>
 #include <QRawFont>
@@ -212,10 +213,14 @@ class UiTest final : public QObject
                 const auto parts = path.split('/');
                 for (int i = 0; i < values.size(); ++i) {
                     slider->setValue(i);
+                    if (path.endsWith("eagerness"))
+                        dialog.findChild<QPushButton *>("applyAudio")->click();
                     QCOMPARE(changed.last()[0].toJsonObject().value(parts[0]).toObject().value(parts[1]).toString(),
                              values[i]);
                 }
                 toggle->setChecked(false);
+                if (path.endsWith("eagerness"))
+                    dialog.findChild<QPushButton *>("applyAudio")->click();
                 QVERIFY(!changed.last()[0].toJsonObject().value(parts[0]).toObject().contains(parts[1]));
                 settings.engine.realtimeDraft = changed.last()[1].toJsonObject();
                 settings.engine.realtimeOptions = changed.last()[0].toJsonObject();
@@ -267,10 +272,14 @@ class UiTest final : public QObject
             QVERIFY(!slider->isEnabled());
             toggle->setChecked(true);
             slider->setValue(70);
+            QVERIFY(changed.isEmpty());
+            auto *apply = dialog.findChild<QPushButton *>("applyAudio");
+            apply->click();
             auto options = changed.last()[0].toJsonObject();
             QCOMPARE(options.value("turn_detection").toObject().value("threshold").toDouble(), 0.7);
             QTest::keyClick(slider, Qt::Key_Home);
             QCOMPARE(slider->value(), 0);
+            apply->click();
             QVERIFY(changed.last()[0].toJsonObject().value("turn_detection").toObject().contains("threshold"));
             QCOMPARE(changed.last()[0].toJsonObject().value("turn_detection").toObject().value("threshold").toDouble(),
                      0.0);
@@ -279,6 +288,7 @@ class UiTest final : public QObject
             QTest::keyClick(slider, Qt::Key_Left);
             QCOMPARE(slider->value(), 99);
             toggle->setChecked(false);
+            apply->click();
             options = changed.last()[0].toJsonObject();
             QVERIFY(!options.value("turn_detection").toObject().contains("threshold"));
             QCOMPARE(slider->value(), 99);
@@ -288,8 +298,10 @@ class UiTest final : public QObject
             QCOMPARE(restored.findChild<QSlider *>("turn_detection/threshold")->value(), 99);
             QVERIFY(!restored.findChild<QSlider *>("turn_detection/threshold")->isEnabled());
             mode->setCurrentIndex(mode->findData("off"));
+            apply->click();
             QVERIFY(changed.last()[0].toJsonObject().value("turn_detection").isNull());
             mode->setCurrentIndex(mode->findData("omit"));
+            apply->click();
             QVERIFY(!changed.last()[0].toJsonObject().contains("turn_detection"));
             verifySettingsGeometry(&dialog);
             const QString captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
@@ -304,6 +316,99 @@ class UiTest final : public QObject
                 QCoreApplication::processEvents();
                 dialog.grab().save(QDir(captures).filePath(QString("realtime-%1.png").arg(theme)));
             }
+        }
+    }
+    void audioPreviewIsolation()
+    {
+        for (auto name : {"vallum", "abyssus"}) {
+            aha::AppSettings cfg;
+            cfg.theme = name;
+            cfg.settingsPage = 3;
+            aha::SettingsWindow d(cfg);
+            d.show();
+            QSignalSpy spy(&d, &aha::SettingsWindow::realtimeChanged);
+            auto *pages = d.findChild<QStackedWidget *>("settingsPages");
+            auto *toggle = d.findChild<QCheckBox *>("vadCustom");
+            auto *apply = d.findChild<QPushButton *>("applyAudio");
+            auto *silence = d.findChild<QSlider *>("vad/min_silence_frame");
+            auto *maximum = d.findChild<QSlider *>("vad/max_speech_frame");
+            QVERIFY(toggle && apply && silence && maximum);
+            toggle->click();
+            silence->setValue(40);
+            maximum->setValue(7);
+            QVERIFY(!apply->isEnabled());
+            maximum->setValue(2000);
+            QVERIFY(apply->isEnabled());
+            QVERIFY(spy.isEmpty());
+            auto *noise = d.findChild<QComboBox *>("__noise");
+            noise->setCurrentIndex(noise->findData("off"));
+            pages->setCurrentIndex(1);
+            d.findChild<QCheckBox *>("logprobs/send")->click();
+            QCOMPARE(spy.size(), 1);
+            QVERIFY(!spy.last()[0].toJsonObject().contains("turn_detection"));
+            QVERIFY(!spy.last()[0].toJsonObject().contains("noise_reduction"));
+            pages->setCurrentIndex(3);
+            QCOMPARE(silence->value(), 40);
+            auto dir = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
+            for (int w : {1040, 420}) {
+                d.resize(w, 720);
+                QCoreApplication::processEvents();
+                if (!dir.isEmpty())
+                    d.grab().save(dir + QString("/vad-%1-%2.png").arg(name).arg(w));
+            }
+            QTimer::singleShot(0, [dir, name] {
+                auto *zoom = QApplication::activeModalWidget();
+                QVERIFY(zoom);
+                auto *slider = zoom->findChild<QSlider *>("vad/min_silence_frame");
+                QCOMPARE(slider->value(), 40);
+                slider->setValue(30);
+                if (!dir.isEmpty())
+                    zoom->grab().save(dir + QString("/zoom-%1.png").arg(name));
+                zoom->close();
+            });
+            d.findChild<QPushButton *>("vadZoom")->click();
+            QCOMPARE(silence->value(), 30);
+            QCOMPARE(spy.size(), 1);
+            silence->setValue(40);
+            apply->click();
+            QCOMPARE(spy.size(), 2);
+            const auto wire = spy.last()[0].toJsonObject();
+            QCOMPARE(wire["turn_detection"].toObject()["post_processing"].toObject()["min_silence_frame"].toInt(), 40);
+            QVERIFY(wire["noise_reduction"].isNull());
+            QVERIFY(!apply->isEnabled());
+            silence->setValue(50);
+            d.findChild<QPushButton *>("undoAudio")->click();
+            QCOMPARE(silence->value(), 40);
+            silence->setValue(25);
+            auto answer = [](QString s) {
+                QTimer::singleShot(0, [s] {
+                    auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                    QVERIFY(box);
+                    for (auto *b : box->buttons())
+                        if (b->text() == s) {
+                            b->click();
+                            return;
+                        }
+                    box->reject();
+                });
+            };
+            answer("取消");
+            QVERIFY(!d.close());
+            QVERIFY(d.isVisible());
+            answer("放弃");
+            QVERIFY(d.close());
+            QCOMPARE(silence->value(), 40);
+            d.show();
+            silence->setValue(35);
+            answer("应用");
+            QVERIFY(d.close());
+            QCOMPARE(spy.size(), 3);
+            QCOMPARE(spy.last()[0]
+                         .toJsonObject()["turn_detection"]
+                         .toObject()["post_processing"]
+                         .toObject()["min_silence_frame"]
+                         .toInt(),
+                     35);
         }
     }
     void fontsSurviveStylingAndDpi()
