@@ -4,11 +4,14 @@
 #include <QRawFont>
 #include <QResource>
 #include <QPainter>
+#include <QWidget>
+#include <QLayout>
 #include <QSvgRenderer>
 
 static void registerUiResources()
 {
     Q_INIT_RESOURCE(aha_ui_assets);
+    Q_INIT_RESOURCE(aha_brand);
 }
 
 namespace aha
@@ -44,16 +47,36 @@ void initializeUiResources()
     Q_UNUSED(initialized);
 }
 
+void paintWindowShadow(QWidget *window)
+{
+    const int inset = window->layout()->contentsMargins().left();
+    if (!inset)
+        return;
+    // Paint only a few translucent contours. No offscreen copy of the animated window.
+    const bool dark = window->property("theme") == "abyssus";
+    QPainter p(window);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    QColor shade = dark ? theme(true).text : QColor(Qt::black);
+    const qreal y = dark ? 0. : inset * .2;
+    for (int i = 0; i < inset; ++i) {
+        shade.setAlphaF((dark ? .075 : .14) * (2 * i + 1) / (inset * inset));
+        const int radius = 8 + inset - i;
+        p.setBrush(shade);
+        p.drawRoundedRect(QRectF(window->rect()).adjusted(i, i + y, -i, -i), radius, radius);
+    }
+}
+
 const Theme &theme(bool dark)
 {
     static const Theme vallum{QColor("#F8F7F2"), QColor("#F3F1EA"), QColor("#FCFBF8"), QColor("#EEECE5"),
-                              QColor("#EDF1EE"), QColor("#D8DCD7"), QColor("#C7CDC8"), QColor("#252A2A"),
-                              QColor("#656C69"), QColor("#AFC2BC"), QColor("#5D706C"), QColor("#78968F"),
-                              QColor("#252A2A"), QColor("#F8F7F2")};
+                              QColor("#E3E9E5"), QColor("#EDF1EE"), QColor("#D8DCD7"), QColor("#C7CDC8"),
+                              QColor("#252A2A"), QColor("#656C69"), QColor("#AFC2BC"), QColor("#5D706C"),
+                              QColor("#78968F"), QColor("#252A2A"), QColor("#F8F7F2")};
     static const Theme abyssus{QColor("#080A0D"), QColor("#0B0F13"), QColor("#111820"), QColor("#151E27"),
-                               QColor("#16212A"), QColor("#273746"), QColor("#3A5268"), QColor("#E7EEF4"),
-                               QColor("#AAB7C3"), QColor("#9FC4E2"), QColor("#B4D2E9"), QColor("#789FBE"),
-                               QColor("#9FC4E2"), QColor("#080A0D")};
+                               QColor("#1D2B37"), QColor("#16212A"), QColor("#273746"), QColor("#3A5268"),
+                               QColor("#E7EEF4"), QColor("#AAB7C3"), QColor("#9FC4E2"), QColor("#B4D2E9"),
+                               QColor("#789FBE"), QColor("#9FC4E2"), QColor("#080A0D")};
     return dark ? abyssus : vallum;
 }
 
@@ -118,6 +141,7 @@ QString themeStyleSheet(bool dark)
     const auto &t = theme(dark);
     QString css = QStringLiteral(R"(
         QWidget { color: @text; background: transparent; }
+        QMessageBox { background: @bg; }
         QFrame#shell, QFrame#settingsShell {
             background: @bg; border: 1px solid @border; border-radius: 8px;
         }
@@ -143,6 +167,8 @@ QString themeStyleSheet(bool dark)
         }
         QPushButton:hover { background: @hover; }
         QPushButton:focus { border: 1.5px solid @focus; }
+        QPushButton#applyAudio { background:@primary; color:@onPrimary; }
+        QPushButton#applyAudio:disabled {background:@subtle; color:@secondary;}
         QSlider::groove:horizontal { height: 4px; background: @border; border-radius: 2px; }
         QSlider::sub-page:horizontal { background: @strongAccent; border-radius: 2px; }
         QSlider::handle:horizontal { width: 14px; margin: -6px 0; background: @surface;
@@ -169,12 +195,60 @@ QString themeStyleSheet(bool dark)
         QMenu::item:selected { background: @hover; }
         QMenu::item:disabled { color: @secondary; }
         QMenu::separator { height: 1px; background: @border; margin: 4px 8px; }
-        QTabWidget::pane { border: 0; }
-        QTabBar { border-bottom: 1px solid @border; }
-        QTabBar::tab { color: @secondary; border-bottom: 1px solid transparent; padding: 0 0 6px 0;
-                        margin-right: 20px; min-height: 25px; }
-        QTabBar::tab:selected { color: @text; border-bottom-color: @strongAccent; }
-        QTabBar::tab:focus { background: @hover; }
+        QScrollArea#rail { border-right: 1px solid @border; }
+        QFrame#verificationBanner, QLabel#verificationResult { background: @subtle; color: @text; }
+        QWidget#settingsFooter { border-top: 1px solid @border; }
+        QDialog#settingsDialog QPushButton { border-radius: 8px; padding: 0 16px; }
+        QDialog#settingsDialog QPushButton#verifyConfig,
+        QDialog#settingsDialog QPushButton#refreshModels { background: transparent; }
+        QDialog#settingsDialog QPushButton#verifyConfig:hover,
+        QDialog#settingsDialog QPushButton#refreshModels:hover { background: @hover; }
+        QStackedWidget#settingsPages QComboBox, QStackedWidget#settingsPages QLineEdit {
+            background: transparent; padding-left: 0; border: none; border-radius: 0;
+            border-bottom: 1px solid @strongBorder;
+        }
+        QStackedWidget#settingsPages QComboBox:hover, QStackedWidget#settingsPages QLineEdit:hover {
+            border-bottom-color: @secondary;
+        }
+        QStackedWidget#settingsPages QComboBox:focus, QStackedWidget#settingsPages QLineEdit:focus {
+            border-bottom: 2px solid @focus;
+        }
+        QStackedWidget#settingsPages QComboBox QLineEdit { border: none; padding: 0; }
+        QStackedWidget#settingsPages QPlainTextEdit { background: transparent; padding: 10px; border-radius: 6px; }
+        QDialog QPlainTextEdit#adapterDetailsText, QDialog QPlainTextEdit#sessionDetails {
+            border: none; padding: 0; background: transparent;
+        }
+        QPlainTextEdit#adapterDetailsText QScrollBar:vertical, QPlainTextEdit#sessionDetails QScrollBar:vertical {
+            width: 14px; margin-left: 8px;
+        }
+        QComboBox#pagePicker { border-radius: 6px; }
+        QDialog#settingsDialog QPushButton#navItem {
+            background: transparent; text-align: left; padding-left: 14px;
+            border: 1px solid transparent; border-radius: 6px;
+        }
+        QDialog#settingsDialog QPushButton#navItem:hover { background: @hover; }
+        QDialog#settingsDialog QPushButton#navItem:checked {
+            background: @selected; border-color: transparent; font-weight: 600;
+        }
+        QDialog#settingsDialog QPushButton#navItem:focus { border-color: @focus; }
+        QDialog#settingsDialog QPushButton#noiseModes, QDialog#settingsDialog QPushButton#otherModes {
+            text-align:left; padding:0; background:transparent; border:none; border-top:1px solid @border;
+            border-radius:0;
+        }
+        QDialog#settingsDialog QPushButton#noiseModes:focus, QDialog#settingsDialog QPushButton#otherModes:focus {
+            border-top-color:@focus;
+        }
+        QToolButton#adapterRemove:enabled { color: @danger; }
+        QToolButton#adapterInfo { color: @strongAccent; }
+        QToolButton#adapterRemove:disabled, QToolButton#adapterReplace:disabled { color: @secondary; }
+        QDialog#settingsDialog QPushButton#refreshAdapters { background: transparent; border: 0; padding: 0 8px; }
+        QDialog#settingsDialog QPushButton#addAdapter:disabled { background: @subtle; color: @secondary; }
+        QDialog#settingsDialog QPushButton#addAdapter, QPushButton#submitAdapter,
+        QDialog#settingsDialog QPushButton#settingsDone { background: @primary; color: @onPrimary; }
+        QDialog#settingsDialog QPushButton#settingsDone:focus { border: 2px solid @focus; }
+        QDialog#settingsDialog QPushButton#inspectSession { background: transparent; border-color: transparent; }
+        QDialog#settingsDialog QPushButton#inspectSession:hover { background: @hover; }
+        QDialog#settingsDialog QPushButton#inspectSession:focus { border-color: @focus; }
         QTextEdit, QScrollArea { border: 0; background: transparent; padding: 0; }
         QProgressBar { border: 0; background: @border; border-radius: 0; }
         QProgressBar::chunk { background: @strongAccent; }
@@ -184,11 +258,16 @@ QString themeStyleSheet(bool dark)
         QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
         QLabel#statusDetail { border-left: 1px solid @danger; padding-left: 8px; }
     )");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    css += QStringLiteral("QDialog#settingsDialog QLineEdit, QDialog#settingsDialog QPlainTextEdit "
+                          "{ placeholder-text-color: @secondary; }");
+#endif
     const QList<QPair<QString, QString>> values{{"@bg", t.background.name()},
                                                 {"@border", t.border.name()},
                                                 {"@strongBorder", t.strongBorder.name()},
                                                 {"@text", t.text.name()},
                                                 {"@secondary", t.secondaryText.name()},
+                                                {"@selected", t.selected.name()},
                                                 {"@hover", t.hover.name()},
                                                 {"@surface", t.surface.name()},
                                                 {"@subtle", t.subtle.name()},

@@ -20,7 +20,7 @@ class SessionTest final : public QObject
         pcm.close();
         QWebSocketServer server("test", QWebSocketServer::NonSecureMode);
         QVERIFY(server.listen(QHostAddress::LocalHost));
-        int chunks = 0, sessions = 0;
+        int chunks = 0, sessions = 0, commits = 0;
         QJsonObject update;
         connect(&server, &QWebSocketServer::newConnection, &server, [&] {
             QWebSocket *socket = server.nextPendingConnection();
@@ -35,9 +35,19 @@ class SessionTest final : public QObject
                     update = event;
                     send({{"type", "session.updated"}});
                 }
+                // VAD already finished the utterance. Acknowledge the client's trailing silence.
+                if (event.value("type") == "input_audio_buffer.commit") {
+                    ++commits;
+                    QVERIFY(!event.value("event_id").toString().isEmpty());
+                    send({{"type", "error"},
+                          {"error", QJsonObject{{"event_id", event.value("event_id")},
+                                                {"code", "input_audio_buffer_commit_no_speech"}}}});
+                }
                 if (event.value("type") == "input_audio_buffer.append") {
                     ++chunks;
                     QCOMPARE(QByteArray::fromBase64(event.value("audio").toString().toLatin1()).size(), 4800);
+                    if (chunks > 1)
+                        return;
                     send({{"type", "input_audio_buffer.speech_started"}, {"item_id", "turn"}, {"audio_start_ms", 0}});
                     send({{"type", "input_audio_buffer.speech_stopped"}, {"item_id", "turn"}, {"audio_end_ms", 100}});
                     send({{"type", "conversation.item.input_audio_transcription.completed"},
@@ -53,6 +63,7 @@ class SessionTest final : public QObject
         aha::SessionController controller;
         QSignalSpy transcript(&controller, &aha::SessionController::transcriptChanged),
             finished(&controller, &aha::SessionController::finished);
+        QSignalSpy status(&controller, &aha::SessionController::statusChanged);
         QSignalSpy cache(&controller, &aha::SessionController::cacheDirectory),
             closing(&controller, &aha::SessionController::shutdownReady);
         controller.start(settings, pcm.fileName());
@@ -60,8 +71,13 @@ class SessionTest final : public QObject
         QTRY_VERIFY_WITH_TIMEOUT(transcript.size() > 0, 5000);
         QCOMPARE(update.value("session").toObject().value("type").toString(), QStringLiteral("transcription"));
         QVERIFY(cache.at(0).at(0).toString().startsWith(directory.filePath("first")));
+        // Wait for new audio after the final transcript instead of racing the next 100 ms packet.
+        const int atFinal = chunks;
+        QTRY_VERIFY(chunks > atFinal);
         controller.stop();
         QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 5000);
+        QCOMPARE(commits, 1);
+        QCOMPARE(status.last().first().toString(), QStringLiteral("待机"));
         QVERIFY(!QFile::exists(QDir(cache.at(0).at(0).toString()).filePath("pending.pcm")));
         controller.start(settings, pcm.fileName());
         QTRY_COMPARE_WITH_TIMEOUT(cache.size(), 2, 5000);

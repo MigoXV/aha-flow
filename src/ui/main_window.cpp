@@ -75,14 +75,14 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     setMinimumSize(360, 220);
     resize(expandedSize_);
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setContentsMargins(4, 4, 4, 4);
     // Mode-specific bounds below own the native window minimum, not stale layout hints.
     outer->setSizeConstraint(QLayout::SetNoConstraint);
     auto *shell = new QFrame(this);
     shell->setObjectName("shell");
     outer->addWidget(shell);
     auto *layout = new QVBoxLayout(shell);
-    layout->setContentsMargins(11, 11, 11, 11);
+    layout->setContentsMargins(7, 7, 7, 7);
     layout->setSpacing(0);
     header_ = new QWidget(shell);
     header_->setFixedHeight(38);
@@ -260,7 +260,18 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
         handle->installEventFilter(this);
         resizeHandles_.append(handle);
     }
-    settingsWindow_ = new SettingsWindow(settings_, this);
+    // A transient owned dialog inherits the floating window's stacking on some desktops.
+    settingsWindow_ = std::make_unique<SettingsWindow>(settings_);
+    connect(settingsWindow_.get(), &SettingsWindow::windowHidden, this, [this](QSize size, int page) {
+        modelsTimer_->stop();
+        settings_.settingsSize = size;
+        settings_.settingsPage = page;
+        saveSettings();
+    });
+    connect(settingsWindow_.get(), &SettingsWindow::retrySave, this, &MainWindow::saveSettings);
+    connect(settingsWindow_.get(), &SettingsWindow::refreshModels, this, &MainWindow::refreshModels);
+    connect(settingsWindow_.get(), &SettingsWindow::verifyRequested, this,
+            [this] { settingsWindow_->verify(effectiveEngine()); });
     const auto &widgets = settingsWindow_->controls();
     address_ = widgets.address;
     models_ = widgets.models;
@@ -331,14 +342,18 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
         settings_.cache.rootDirectory = value;
         saveSettings();
     });
-    connect(settingsWindow_, &SettingsWindow::realtimeChanged, this,
+    connect(settingsWindow_.get(), &SettingsWindow::realtimeChanged, this,
             [this](const QJsonObject &options, const QJsonObject &draft, const QString &languageMode) {
                 settings_.engine.realtimeOptions = options;
                 settings_.engine.realtimeDraft = draft;
                 settings_.engine.languageMode = languageMode;
                 saveSettings();
             });
-    connect(&session_, &SessionController::configurationChanged, settingsWindow_,
+    connect(&session_, &SessionController::softPromptUnloaded, this, [this](const QUrl &url, const QString &id) {
+        if (effectiveEngine().modelsUrl() == url)
+            settingsWindow_->markUnloaded(id);
+    });
+    connect(&session_, &SessionController::configurationChanged, settingsWindow_.get(),
             &SettingsWindow::setSessionConfiguration);
     auto *commit = new QToolButton(this);
     commit->setText(QStringLiteral("结束本轮"));
@@ -362,8 +377,8 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
         saveSettings();
     });
     connect(browse, &QToolButton::clicked, this, [this] {
-        const QString directory =
-            QFileDialog::getExistingDirectory(this, QStringLiteral("选择录音缓存目录"), cacheDirectory_->text());
+        const QString directory = QFileDialog::getExistingDirectory(
+            settingsWindow_.get(), QStringLiteral("选择录音缓存目录"), cacheDirectory_->text());
         if (!directory.isEmpty())
             cacheDirectory_->setText(directory);
     });
@@ -371,38 +386,34 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     connect(compactRecord_, &QToolButton::clicked, this, &MainWindow::toggleRecording);
     connect(expandButton_, &QToolButton::clicked, this, &MainWindow::toggleCompact);
     connect(settingsButton_, &QToolButton::clicked, this, [this] { showSettings(true); });
-    connect(settingsWindow_, &QDialog::finished, modelsTimer_, &QTimer::stop);
-    connect(settingsWindow_, &SettingsWindow::themeSelected, this, [this](const QString &name) {
+    connect(settingsWindow_.get(), &SettingsWindow::themeSelected, this, [this](const QString &name) {
         if (settings_.theme == name)
             return;
         settings_.theme = name;
         saveSettings();
         applyTheme();
     });
-    connect(settingsWindow_, &SettingsWindow::alwaysOnTopChanged, this, [this](bool enabled) {
+    connect(settingsWindow_.get(), &SettingsWindow::alwaysOnTopChanged, this, [this](bool enabled) {
         settings_.alwaysOnTop = enabled;
         saveSettings();
         // Changing native flags hides a window; restore only windows already visible.
-        for (QWidget *window : {static_cast<QWidget *>(this), static_cast<QWidget *>(settingsWindow_)}) {
-            const bool visible = window->isVisible();
-            const auto geometry = window->geometry();
-            const auto state = window->windowState();
-            window->setWindowFlag(Qt::WindowStaysOnTopHint, enabled);
-            window->setGeometry(geometry);
-            window->setWindowState(state);
-            if (visible)
-                window->show();
-        }
+        const bool visible = isVisible();
+        const auto bounds = geometry();
+        const auto state = windowState();
+        setWindowFlag(Qt::WindowStaysOnTopHint, enabled);
+        setGeometry(bounds);
+        setWindowState(state);
+        if (visible)
+            show();
     });
     connect(close, &QToolButton::clicked, this, &QWidget::close);
     connect(&engine_, &EngineClient::modelsReady, this, [this](const QStringList &models) {
-        EngineConfig effective = settings_.engine;
-        if (!runtimeEngine_.isEmpty())
-            effective.baseUrl = runtimeEngine_;
+        const auto effective = effectiveEngine();
         QString selected = settings_.engine.model;
         if (effective.isOfficialOpenAi() && !models.contains(selected)) {
             selected = models.value(0);
             settings_.engine.model = selected;
+            settingsWindow_->resetVerification();
             saveSettings();
         }
         static_cast<IconComboBox *>(models_)->replaceItems(models, selected, !effective.isOfficialOpenAi());
@@ -457,6 +468,8 @@ MainWindow::MainWindow(const AppSettings &settings, bool autoStart, QWidget *par
     if (autoStart)
         QTimer::singleShot(0, this, &MainWindow::startRecognition);
 }
+MainWindow::~MainWindow() = default;
+
 void MainWindow::setRuntimeOverrides(const QString &engine, const QString &key, bool allowSelfSigned,
                                      bool apiKeyProvided)
 {
@@ -464,6 +477,7 @@ void MainWindow::setRuntimeOverrides(const QString &engine, const QString &key, 
     runtimeKey_ = key;
     runtimeKeyProvided_ = apiKeyProvided;
     runtimeSelfSigned_ = allowSelfSigned;
+    settingsWindow_->setEffectiveEngine(effectiveEngine());
     if (!engine.isEmpty())
         address_->setToolTip(QStringLiteral("本次运行覆盖服务地址：%1").arg(engine));
 }
@@ -476,10 +490,8 @@ void MainWindow::enableSystemTray(const QIcon &icon, SystemTray::Availability av
     connect(tray_, &SystemTray::windowRestoreRequested, this, &MainWindow::restoreWindow);
     connect(tray_, &SystemTray::recordingToggleRequested, this, &MainWindow::toggleRecording);
     connect(tray_, &SystemTray::settingsRequested, this, [this] {
-        if (!closing_) {
-            restoreWindow();
+        if (!closing_)
             showSettings(true);
-        }
     });
     connect(tray_, &SystemTray::exitRequested, this, &MainWindow::requestExit);
     connect(tray_, &SystemTray::availabilityChanged, this, [this](bool available) {
@@ -506,7 +518,6 @@ void MainWindow::toggleTrayWindow()
     if (closing_)
         return;
     if (isVisible() && !isMinimized() && tray_ && tray_->available()) {
-        showSettings(false);
         hide();
     } else
         restoreWindow();
@@ -542,6 +553,8 @@ void MainWindow::requestExit()
 {
     if (closing_)
         return;
+    if (!settingsWindow_->confirmClose())
+        return;
     closing_ = true;
     if (tray_)
         tray_->hide();
@@ -554,10 +567,13 @@ void MainWindow::requestExit()
 }
 void MainWindow::saveSettings()
 {
-    settings_.save(store_);
+    QSettings store;
+    settings_.save(store);
+    settingsWindow_->showSaveStatus(store.status());
+    settingsWindow_->setEffectiveEngine(effectiveEngine());
     updateSessionMetadata();
 }
-void MainWindow::refreshModels()
+EngineConfig MainWindow::effectiveEngine() const
 {
     EngineConfig config = settings_.engine;
     if (!runtimeEngine_.isEmpty())
@@ -566,21 +582,21 @@ void MainWindow::refreshModels()
         config.apiKey = runtimeKey_;
     if (runtimeSelfSigned_)
         config.allowUntrustedCertificate = true;
+    return config;
+}
+void MainWindow::refreshModels()
+{
+    modelsTimer_->stop();
     modelsError_->setText(QStringLiteral("正在读取模型…"));
     modelsError_->show();
-    engine_.fetchModels(config);
+    engine_.fetchModels(effectiveEngine());
 }
 void MainWindow::startRecognition()
 {
     if (closing_)
         return;
     AppSettings snapshot = settings_;
-    if (!runtimeEngine_.isEmpty())
-        snapshot.engine.baseUrl = runtimeEngine_;
-    if (runtimeKeyProvided_)
-        snapshot.engine.apiKey = runtimeKey_;
-    if (runtimeSelfSigned_)
-        snapshot.engine.allowUntrustedCertificate = true;
+    snapshot.engine = effectiveEngine();
     const QString invalid = snapshot.validate();
     if (!invalid.isEmpty()) {
         setStatus(QStringLiteral("错误"), invalid);
@@ -613,17 +629,17 @@ void MainWindow::showSettings(bool visible)
         if (!settingsWindow_->isVisible()) {
             settingsWindow_->setScreen(screen());
             settingsWindow_->fitToContents();
-            const QRect available = screen()->availableGeometry();
-            settingsWindow_->move(
-                qMax(available.left(), qMin(geometry().right() + 16, available.right() - settingsWindow_->width() + 1)),
-                qMax(available.top(), qMin(y(), available.bottom() - settingsWindow_->height() + 1)));
+            const auto available = screen()->availableGeometry();
+            settingsWindow_->move(available.center() - settingsWindow_->rect().center());
         }
+        settingsWindow_->setWindowState(settingsWindow_->windowState() & ~Qt::WindowMinimized);
         settingsWindow_->show();
         settingsWindow_->raise();
         settingsWindow_->activateWindow();
         modelsTimer_->start();
     } else {
-        settingsWindow_->hide();
+        if (!settingsWindow_->close())
+            return;
         modelsTimer_->stop();
     }
 }
@@ -632,11 +648,13 @@ void MainWindow::toggleCompact()
     const QRect old = geometry();
     compact_ = !compact_;
     auto *shellLayout = findChild<QFrame *>("shell")->layout();
-    shellLayout->setContentsMargins(11, compact_ ? 5 : 11, 11, compact_ ? 5 : 11);
+    const int inset = compact_ ? 2 : 4;
+    layout()->setContentsMargins(inset, inset, inset, inset);
+    const int vertical = (compact_ ? 5 : 11) - inset;
+    shellLayout->setContentsMargins(11 - inset, vertical, 11 - inset, vertical);
     header_->setFixedHeight(compact_ ? 32 : 38);
     if (compact_) {
         expandedSize_ = size();
-        showSettings(false);
     }
     body_->setVisible(!compact_);
     brand_->setVisible(!compact_);
@@ -953,6 +971,7 @@ void MainWindow::resizeEvent(QResizeEvent *event)
 void MainWindow::paintEvent(QPaintEvent *event)
 {
     QWidget::paintEvent(event);
+    paintWindowShadow(this);
     if (firstPaint_) {
         firstPaint_ = false;
         QTimer::singleShot(0, this, [this] { emit firstFrameRendered(); });
@@ -968,7 +987,6 @@ void MainWindow::closeEvent(QCloseEvent *event)
     if (closing_)
         return;
     if (tray_ && tray_->available()) {
-        showSettings(false);
         hide();
         return;
     }

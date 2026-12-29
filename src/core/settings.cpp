@@ -33,6 +33,11 @@ AppSettings AppSettings::load(QSettings &store)
     s.recentServers = store.value("engine/recent").toStringList();
     s.theme = store.value("ui/theme", "vallum").toString() == "abyssus" ? "abyssus" : "vallum";
     s.alwaysOnTop = store.value("ui/alwaysOnTop", s.alwaysOnTop).toBool();
+    s.settingsSize = store.value("ui/settingsSize", s.settingsSize).toSize();
+    s.settingsPage = store.value("ui/settingsPage", 0).toInt();
+    // R5 inserts Soft prompts before the former third tab.
+    if (!store.value("ui/r5Pages", false).toBool() && s.settingsPage >= 2 && s.settingsPage <= 6)
+        ++s.settingsPage;
     s.recentServers.removeDuplicates();
     while (s.recentServers.size() > 5)
         s.recentServers.removeLast();
@@ -58,15 +63,17 @@ void AppSettings::save(QSettings &store) const
     store.setValue("cache/sliceSeconds", cache.rawSliceSeconds);
     store.setValue("ui/theme", theme);
     store.setValue("ui/alwaysOnTop", alwaysOnTop);
+    store.setValue("ui/settingsSize", settingsSize);
+    store.setValue("ui/settingsPage", settingsPage);
+    store.setValue("ui/r5Pages", true);
     store.sync();
 }
 
 QString AppSettings::validate() const
 {
-    if (engine.modelsUrl().isEmpty())
-        return QStringLiteral("请输入有效的 HTTP/HTTPS 服务基地址。");
-    if (engine.model.trimmed().isEmpty())
-        return QStringLiteral("请选择转写模型。");
+    const auto error = engine.validationError();
+    if (!error.isEmpty())
+        return error;
     if (cache.enabled &&
         (!QDir::isAbsolutePath(cache.rootDirectory) || cache.rawSliceSeconds < 1 || cache.rawSliceSeconds > 3600))
         return QStringLiteral("缓存目录必须是绝对路径，切片时长应为 1–3600 秒。");

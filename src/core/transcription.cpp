@@ -82,7 +82,23 @@ QString TranscriptionState::status() const
 QJsonObject sessionUpdate(const EngineConfig &config)
 {
     QJsonObject input = config.realtimeOptions;
+    auto detection = input.value("turn_detection").toObject();
+    if (detection.contains("post_processing")) {
+        if (!config.usesAha()) {
+            detection.remove("post_processing");
+            if (detection.size() == 1 && detection.value("type") == "server_vad")
+                input.remove("turn_detection");
+            else
+                input.insert("turn_detection", detection);
+        } else {
+            input.insert("turn_detection",
+                         QJsonObject{{"type", "server_vad"}, {"post_processing", detection.value("post_processing")}});
+        }
+    }
     QJsonObject transcription = input.take("transcription").toObject();
+    // Apply the runtime endpoint override before allowing AHA-only fields on the wire.
+    if (!config.usesAha())
+        transcription.remove("soft_prompt");
     transcription.insert("model", config.model);
     if (config.languageMode != "omit" && !config.language.trimmed().isEmpty()) {
         if (config.languageMode == "multiple") {

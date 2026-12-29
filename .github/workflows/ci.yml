@@ -94,6 +94,9 @@ jobs:
         id: windows-build
         run: cmake --build build/windows --config Release --parallel 2
       - name: Test without the LAN engine
+        env:
+          # Qt Test otherwise sends assertion details to the Windows debugger, outside CTest logs.
+          QT_FORCE_STDERR_LOGGING: '1'
         run: ctest --test-dir build/windows -C Release --output-on-failure
       - name: Verify Windows GUI entry point
         shell: pwsh

@@ -15,7 +15,7 @@ class RealtimeClient final : public QObject
     void start(const EngineConfig &config);
     void sendPcm(const QByteArray &pcm);
     void stop();
-    bool commit();
+    bool commit(bool finishing = false);
     bool hasPending() const
     {
         return uncommittedBytes_ > 0 || !pendingItems_.isEmpty() || awaitingCommits_ > 0;
@@ -46,6 +46,8 @@ class RealtimeClient final : public QObject
     QJsonObject requested_, effective_;
     QSet<QString> pendingItems_;
     qint64 uncommittedBytes_ = 0;
+    QString tailCommitId_;
+    bool receivedSpeech_ = false;
     int awaitingCommits_ = 0;
     bool manualTurns_ = false;
     bool ready_ = false, stopping_ = false;

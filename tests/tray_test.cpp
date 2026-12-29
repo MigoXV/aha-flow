@@ -1,3 +1,4 @@
+#include "ui/settings_window.h"
 #include "ui/main_window.h"
 #include <QAction>
 #include <QApplication>
@@ -105,10 +106,10 @@ class TrayTest final : public QObject
         QVERIFY(!window.isMinimized());
         window.close();
         action(window, "traySettings")->trigger();
-        QVERIFY(window.isVisible());
-        QVERIFY(window.findChild<QDialog *>("settingsDialog")->isVisible());
-        window.close();
-        QVERIFY(!window.findChild<QDialog *>("settingsDialog")->isVisible());
+        QVERIFY(!window.isVisible());
+        QVERIFY(window.settingsWindow()->isVisible());
+        window.settingsWindow()->close();
+        QVERIFY(!window.settingsWindow()->isVisible());
         host = false;
         controller->refreshAvailability();
         QVERIFY(window.isVisible());
@@ -232,9 +233,16 @@ class TrayTest final : public QObject
     }
     void recordingActionAndStatus()
     {
+        QWebSocketServer server("tray-error", QWebSocketServer::NonSecureMode);
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QWebSocketServer::newConnection, &server, [&server] {
+            auto *peer = server.nextPendingConnection();
+            connect(peer, &QWebSocket::disconnected, peer, &QObject::deleteLater);
+            peer->sendTextMessage(R"({"type":"error","error":{"message":"session rejected"}})");
+        });
         aha::AppSettings settings;
         settings.cache.enabled = false;
-        settings.engine.baseUrl = "http://127.0.0.1:1";
+        settings.engine.baseUrl = QString("http://127.0.0.1:%1").arg(server.serverPort());
         aha::MainWindow window(settings, false);
         bool host = false;
         window.enableSystemTray(testIcon(), [&host] { return host; });
@@ -243,11 +251,15 @@ class TrayTest final : public QObject
         window.findChild<aha::SystemTray *>()->refreshAvailability();
         QVERIFY(window.findChild<aha::SystemTray *>()->available());
         QSignalSpy status(window.session(), &aha::SessionController::statusChanged);
+        QSignalSpy finished(window.session(), &aha::SessionController::finished);
         action(window, "trayRecording")->trigger();
         QVERIFY(!status.isEmpty());
         QCOMPARE(status.first().first().toString(), QString("连接中"));
         QVERIFY(!action(window, "trayRecording")->isEnabled());
-        QTRY_VERIFY(!window.session()->active());
+        // The worker can be inactive before cache shutdown and the final tray refresh.
+        QTRY_COMPARE(finished.size(), 1);
+        QVERIFY(!window.session()->active());
+        QVERIFY(status.last().at(1).toString().contains("session rejected"));
         QVERIFY(action(window, "trayRecording")->isEnabled());
         QCOMPARE(action(window, "trayRecording")->text(), QString("开始识别"));
         QVERIFY(window.findChild<QSystemTrayIcon *>()->toolTip().contains(QStringLiteral("错误")));

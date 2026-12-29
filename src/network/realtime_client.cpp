@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QNetworkRequest>
 #include <QRegularExpression>
+#include <QUuid>
 #include <stdexcept>
 
 namespace aha
@@ -50,6 +51,18 @@ RealtimeClient::RealtimeClient(QObject *parent) : QObject(parent)
             emit ready();
         } else if (type == "error" || type == "conversation.item.input_audio_transcription.failed") {
             const auto error = event.value("error").toObject();
+            if (error.value("code") == "soft_prompt_unloaded") {
+                fail("已选软提示词已卸载，请在「软提示词」中重新选用或关闭后再开始识别。");
+                return;
+            }
+            // AHA VAD can finish the last utterance before the client flushes trailing silence.
+            // Only acknowledge the matching stop-time commit, never a manual turn or another error.
+            if (type == "error" && !tailCommitId_.isEmpty() && error.value("event_id") == tailCommitId_ &&
+                error.value("code") == "input_audio_buffer_commit_no_speech" && awaitingCommits_ > 0) {
+                tailCommitId_.clear();
+                --awaitingCommits_;
+                return;
+            }
             QStringList details;
             for (const auto &key : {"type", "code", "param", "message"})
                 if (!error.value(key).toString().isEmpty())
@@ -69,6 +82,8 @@ RealtimeClient::RealtimeClient(QObject *parent) : QObject(parent)
             uncommittedBytes_ = 0;
         if (type == "conversation.item.input_audio_transcription.completed" ||
             type == "conversation.item.input_audio_transcription.failed") {
+            if (!event.value("transcript").toString().isEmpty())
+                receivedSpeech_ = true;
             pendingItems_.remove(event.value("item_id").toString());
             if (!manualTurns_ && pendingItems_.isEmpty())
                 uncommittedBytes_ = 0;
@@ -104,13 +119,16 @@ void RealtimeClient::start(const EngineConfig &config)
     effective_ = {};
     uncommittedBytes_ = 0;
     awaitingCommits_ = 0;
+    receivedSpeech_ = false;
+    tailCommitId_.clear();
     pendingItems_.clear();
     manualTurns_ = false;
     stopping_ = ready_ = false;
     emit configurationChanged(requestedConfiguration(), {});
     const QUrl url = config.realtimeUrl();
-    if (url.isEmpty()) {
-        fail(QStringLiteral("无效的引擎地址"));
+    const auto invalid = config.validationError();
+    if (!invalid.isEmpty()) {
+        fail(invalid);
         return;
     }
     try {
@@ -144,13 +162,18 @@ void RealtimeClient::sendPcm(const QByteArray &pcm)
     uncommittedBytes_ += pcm.size();
     send({{"type", "input_audio_buffer.append"}, {"audio", QString::fromLatin1(pcm.toBase64())}});
 }
-bool RealtimeClient::commit()
+bool RealtimeClient::commit(bool finishing)
 {
     if (!ready_ || stopping_ || uncommittedBytes_ == 0)
         return false;
     uncommittedBytes_ = 0;
     ++awaitingCommits_;
-    send({{"type", "input_audio_buffer.commit"}});
+    QJsonObject event{{"type", "input_audio_buffer.commit"}};
+    if (finishing && !manualTurns_ && receivedSpeech_ && config_.usesAha()) {
+        tailCommitId_ = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        event.insert("event_id", tailCommitId_);
+    }
+    send(event);
     return true;
 }
 namespace
@@ -205,9 +228,6 @@ void RealtimeClient::fail(const QString &message)
     if (stopping_)
         return;
     stop();
-    QString safe = message;
-    if (!config_.apiKey.isEmpty())
-        safe.replace(config_.apiKey, "[redacted]");
-    emit failed(safe);
+    emit failed(redactConfiguration(message, config_.apiKey.trimmed()).toString());
 }
 } // namespace aha

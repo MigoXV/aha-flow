@@ -78,3 +78,12 @@ if(UNIX AND NOT APPLE)
         set_tests_properties(tray_desktop_integration PROPERTIES TIMEOUT 20)
     endif()
 endif()
+
+qt_add_executable(aha_vad_tests vad_test.cpp)
+target_link_libraries(aha_vad_tests PRIVATE aha_core Qt6::Test aha_options)
+add_test(NAME firered_vad COMMAND aha_vad_tests)
+
+qt_add_executable(aha_adapter_tests adapter_test.cpp)
+target_link_libraries(aha_adapter_tests PRIVATE aha_network Qt6::Test aha_options)
+add_test(NAME transcription_adapters COMMAND aha_adapter_tests)
+set_tests_properties(transcription_adapters PROPERTIES TIMEOUT 25)

@@ -20,6 +20,9 @@ struct EngineConfig {
     QJsonObject realtimeDraft;
     QString languageMode = QStringLiteral("single");
 
+    static bool validAdapterId(const QString &name);
+    bool usesAha() const;
+    QString validationError() const;
     bool isOfficialOpenAi() const;
     QStringList transcriptionModels(const QStringList &models) const;
     QUrl modelsUrl() const;

@@ -3,6 +3,7 @@
 #include "network/engine_client.h"
 #include "session/session_controller.h"
 #include <QElapsedTimer>
+#include <memory>
 #include <QSettings>
 #include <QWidget>
 #include "ui/system_tray.h"
@@ -26,6 +27,11 @@ class MainWindow final : public QWidget
     Q_OBJECT
   public:
     explicit MainWindow(const AppSettings &settings, bool autoStart = true, QWidget *parent = nullptr);
+    ~MainWindow() override;
+    SettingsWindow *settingsWindow() const
+    {
+        return settingsWindow_.get();
+    }
     void setRuntimeOverrides(const QString &engine, const QString &apiKey, bool allowSelfSigned, bool apiKeyProvided);
     void refreshModels();
     void startRecognition();
@@ -52,6 +58,7 @@ class MainWindow final : public QWidget
     void changeEvent(QEvent *event) override;
 
   private:
+    EngineConfig effectiveEngine() const;
     void saveSettings();
     void updateTrayState();
     void toggleTrayWindow();
@@ -63,7 +70,6 @@ class MainWindow final : public QWidget
     void applyTheme();
     void updateSessionMetadata();
     AppSettings settings_;
-    QSettings store_;
     EngineClient engine_;
     SessionController session_;
     QElapsedTimer elapsed_;
@@ -94,7 +100,7 @@ class MainWindow final : public QWidget
     QSlider *sliceSeconds_;
     SystemTray *tray_ = nullptr;
     QToolButton *closeButton_ = nullptr;
-    SettingsWindow *settingsWindow_ = nullptr;
+    std::unique_ptr<SettingsWindow> settingsWindow_;
     QTextEdit *transcript_;
     InputLevelMeter *meter_;
     QTimer *modelsTimer_;

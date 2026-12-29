@@ -2,6 +2,7 @@
 
 #include "core/engine_config.h"
 #include <QSettings>
+#include <QSize>
 
 namespace aha
 {
@@ -21,6 +22,8 @@ struct AppSettings {
     QStringList recentServers;
     QString theme = QStringLiteral("vallum");
     bool alwaysOnTop = true;
+    QSize settingsSize{1040, 720};
+    int settingsPage = 0;
 
     static QString defaultCacheDirectory();
     static AppSettings load(QSettings &store);
