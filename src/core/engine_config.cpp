@@ -1,3 +1,4 @@
+#include "core/vad.h"
 #include "core/engine_config.h"
 
 #include <QUrlQuery>
@@ -43,9 +44,19 @@ QString EngineConfig::validationError() const
         return QStringLiteral("请输入有效的 HTTP/HTTPS 服务基地址。");
     if (model.trimmed().isEmpty())
         return QStringLiteral("请选择转写模型。");
+    const auto detection = realtimeOptions.value("turn_detection").toObject();
+    const auto post = detection.value("post_processing");
+    if (usesAha() && !post.isUndefined() && !post.isNull()) {
+        if (!post.isObject() || detection.value("type") != "server_vad")
+            return "FireRedVAD 需要服务端断句";
+        const auto error = VadPostProcessing::validate(post.toObject());
+        if (!error.isEmpty())
+            return error;
+    }
     const auto name = realtimeOptions.value("transcription").toObject().value("soft_prompt");
     if (usesAha() && !name.isUndefined()) {
-        static const QRegularExpression invalid(QStringLiteral("[\\s<>]"), QRegularExpression::UseUnicodePropertiesOption);
+        static const QRegularExpression invalid(QStringLiteral("[\\s<>]"),
+                                                QRegularExpression::UseUnicodePropertiesOption);
         if (name.toString().isEmpty() || name.toString().contains(invalid))
             return QStringLiteral("请输入软提示词名称，不能包含空白或尖括号。");
     }
