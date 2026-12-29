@@ -824,6 +824,48 @@ class UiTest final : public QObject
         }
         QCOMPARE(attempts.count(), 2);
     }
+    void settingsNavigationSelectionStaysStableOnClick()
+    {
+        aha::AppSettings settings;
+        settings.settingsSize = QSize(1040, 720);
+        aha::SettingsWindow dialog(settings);
+        dialog.show();
+        dialog.resize(1040, 720);
+        dialog.activateWindow();
+        auto *pages = dialog.findChild<QStackedWidget *>("settingsPages");
+        auto *minimize = dialog.findChild<QToolButton *>("settingsMinimize");
+        const auto items = dialog.findChildren<QPushButton *>("navItem");
+        QVERIFY(pages && minimize);
+        QVERIFY(items.size() > 1);
+        auto *item = items[1];
+        QTRY_VERIFY(item->isVisible());
+        for (const bool dark : {false, true}) {
+            dialog.applyTheme(dark ? "abyssus" : "vallum");
+            pages->setCurrentIndex(1);
+            minimize->setFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(minimize->hasFocus());
+            QTest::mouseMove(minimize, minimize->rect().center());
+            QVERIFY(item->isChecked());
+            const QImage selected = item->grab().toImage();
+            const QPoint selectedEdge(1, selected.height() / 2);
+            QCOMPARE(selected.pixelColor(selectedEdge), aha::theme(dark).selected);
+
+            const QPoint center = item->rect().center();
+            QTest::mouseMove(item, center);
+            QVERIFY(item->grab().toImage() == selected);
+            QTest::mousePress(item, Qt::LeftButton, Qt::NoModifier, center);
+            QVERIFY(item->grab().toImage() == selected);
+            QTest::mouseRelease(item, Qt::LeftButton, Qt::NoModifier, center);
+            QVERIFY(item->grab().toImage() == selected);
+            QCOMPARE(pages->currentIndex(), 1);
+            QVERIFY(!item->hasFocus());
+
+            item->setFocus(Qt::TabFocusReason);
+            QVERIFY(item->hasFocus());
+            const QImage focused = item->grab().toImage();
+            QCOMPARE(focused.pixelColor(focused.width() / 2, 0), aha::theme(dark).focus);
+        }
+    }
     void settingsPageLayouts()
     {
         const auto captures = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");

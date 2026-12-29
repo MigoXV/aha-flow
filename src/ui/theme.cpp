@@ -192,12 +192,12 @@ QString themeStyleSheet(bool dark)
         QStackedWidget#settingsPages QPlainTextEdit { background: transparent; padding: 10px; border-radius: 6px; }
         QComboBox#pagePicker { border-radius: 6px; }
         QDialog#settingsDialog QPushButton#navItem {
-            background: transparent; text-align: left; padding-left: 12px;
-            border: 1px solid transparent; border-left: 3px solid transparent; border-radius: 6px;
+            background: transparent; text-align: left; padding-left: 14px;
+            border: 1px solid transparent; border-radius: 6px;
         }
         QDialog#settingsDialog QPushButton#navItem:hover { background: @hover; }
         QDialog#settingsDialog QPushButton#navItem:checked {
-            background: @selected; border-left: 3px solid @strongAccent; font-weight: 600;
+            background: @selected; border-color: transparent; font-weight: 600;
         }
         QDialog#settingsDialog QPushButton#navItem:focus { border-color: @focus; }
         QDialog#settingsDialog QPushButton#settingsDone { background: @primary; color: @onPrimary; }

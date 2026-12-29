@@ -312,6 +312,7 @@ void SettingsWindow::buildShell()
             nav->addWidget(group);
         }
         auto *item = action(titles[i], "navItem");
+        item->setFocusPolicy(Qt::TabFocus);
         item->setCheckable(true);
         item->setChecked(i == 0);
         buttons->addButton(item, i);
