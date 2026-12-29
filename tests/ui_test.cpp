@@ -373,6 +373,17 @@ class UiTest final : public QObject
                 auto *slider = zoom->findChild<QSlider *>("vad/min_silence_frame");
                 QCOMPARE(slider->value(), 40);
                 slider->setValue(30);
+                auto *chart = zoom->findChild<QWidget *>("vadChart");
+                auto *legend = zoom->findChild<QWidget *>("vadLegend");
+                auto *play = zoom->findChild<QPushButton *>("vadPlay");
+                QVERIFY(chart && legend && play);
+                if (chart->width() >= 730)
+                    QVERIFY(legend->isVisible());
+                const auto before = chart->grab().toImage();
+                play->click();
+                QTRY_VERIFY(chart->grab().toImage() != before);
+                play->click();
+                QCOMPARE(chart->grab().toImage(), before);
                 if (!dir.isEmpty())
                     zoom->grab().save(dir + QString("/zoom-%1.png").arg(name));
                 zoom->close();
@@ -1161,7 +1172,16 @@ class UiTest final : public QObject
                     pages->setCurrentIndex(i);
                     QCoreApplication::processEvents();
                     auto *scroll = qobject_cast<QScrollArea *>(pages->currentWidget());
-                    QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+                    auto overflow = [&] {
+                        return QString("%1 %2 width=%3 viewport=%4 content=%5 overflow=%6")
+                            .arg(theme, scroll->accessibleName())
+                            .arg(w)
+                            .arg(scroll->viewport()->width())
+                            .arg(scroll->widget()->width())
+                            .arg(scroll->horizontalScrollBar()->maximum());
+                    };
+                    QTRY_VERIFY2_WITH_TIMEOUT(scroll->horizontalScrollBar()->maximum() == 0, qPrintable(overflow()),
+                                              600);
                     QCOMPARE(dialog.width(), w);
                     QCOMPARE(dialog.findChild<QComboBox *>("pagePicker")->isVisible(), w < 880);
                     if (!captures.isEmpty())

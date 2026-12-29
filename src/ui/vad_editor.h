@@ -36,6 +36,7 @@ class VadEditor final : public QWidget
     void enlarge();
     void sample(int index);
     VadChart *chart_;
+    QWidget *legend_ = nullptr;
     QLabel *summary_;
     QPushButton *play_, *reset_;
     class ToggleSwitch *custom_;

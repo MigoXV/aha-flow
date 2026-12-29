@@ -24,6 +24,40 @@ const Theme &colors(const QWidget *w)
 {
     return theme(w->window()->property("theme") == "abyssus");
 }
+QColor rawColor(const Theme &t)
+{
+    return t.background.lightness() < 128 ? t.info : t.accent;
+}
+class CurveLegend final : public QWidget
+{
+  public:
+    CurveLegend()
+    {
+        setObjectName("vadLegend");
+        setAccessibleName("原始概率、平滑概率和语音阈值");
+        setFixedSize(306, 32);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        const auto &t = colors(this);
+        p.setFont(uiFont(12));
+        p.setRenderHint(QPainter::Antialiasing);
+        const QStringList labels = {"原始概率", "平滑概率", "语音阈值"};
+        for (int i = 0; i < 3; ++i) {
+            const int x = i * 102;
+            p.setPen(QPen(i == 0   ? rawColor(t)
+                          : i == 1 ? t.strongAccent
+                                   : t.secondaryText,
+                          i == 1 ? 2. : 1.2, i == 2 ? Qt::DashLine : Qt::SolidLine));
+            p.drawLine(x, 16, x + 23, 16);
+            p.setPen(t.secondaryText);
+            p.drawText(QRect(x + 30, 0, 70, 32), Qt::AlignVCenter | Qt::AlignLeft, labels[i]);
+        }
+    }
+};
 class TimeSlider final : public QSlider
 {
   public:
@@ -158,7 +192,7 @@ class VadChart final : public QWidget
         area << QPointF(r, bottom) << QPointF(l, bottom);
         p.setBrush(t.selected);
         p.drawPolygon(area);
-        const QColor muted = t.background.lightness() < 128 ? t.info : t.accent;
+        const QColor muted = rawColor(t);
         p.setPen(QPen(muted, 1.2));
         p.drawPolyline(original);
         p.setPen(QPen(t.strongAccent, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -222,8 +256,17 @@ class VadChart final : public QWidget
         }
         if (progress >= 0) {
             const double cursor = l + (r - l) * progress;
+            auto pending = t.background;
+            pending.setAlphaF(.66);
+            p.fillRect(QRectF(cursor, top - 5, r - cursor, base - top + 5), pending);
             p.setPen(QPen(t.text, 1.5));
             p.drawLine(QPointF(cursor, top - 6), QPointF(cursor, base));
+            const int frame = qBound(0, int(progress * 300), 299);
+            const double badge = qBound(l + 24, cursor, r - 24);
+            p.setPen(Qt::NoPen);
+            p.setBrush(t.text);
+            p.drawRoundedRect(QRectF(badge - 24, top - 23, 48, 18), 4, 4);
+            caption(badge, top - 14, QString::number(frame / 100., 'f', 2) + " s", t.background);
         }
     }
 };
@@ -232,15 +275,21 @@ VadEditor::VadEditor(QWidget *parent, bool enlarged) : QWidget(parent)
     setObjectName("vadEditor");
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
+    layout->setSpacing(enlarged ? 12 : 4);
     auto *head = new QHBoxLayout;
     head->setSpacing(6);
     layout->addLayout(head);
     auto *title = new QLabel("FireRedVAD");
     title->setObjectName("vadTitle");
     title->setFont(uiFont(enlarged ? 20 : 16, true));
-    head->addWidget(title);
-    head->addStretch();
+    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    head->addWidget(title, 1);
+    if (enlarged) {
+        legend_ = new CurveLegend;
+        head->addWidget(legend_);
+    }
+    if (enlarged)
+        head->addStretch();
     play_ = flatButton("演示断句");
     play_->setObjectName("vadPlay");
     head->addWidget(play_);
@@ -257,6 +306,9 @@ VadEditor::VadEditor(QWidget *parent, bool enlarged) : QWidget(parent)
     connect(custom_, &QCheckBox::toggled, this, &VadEditor::customChanged);
     chart_ = new VadChart;
     chart_->setObjectName("vadChart");
+    chart_->setAccessibleName("语音概率与断句结果");
+    chart_->setToolTip(
+        "细线表示原始语音概率，粗线表示平滑结果，虚线表示阈值。下方色条展示保留的段落，斜纹表示结束静音。");
     chart_->setMinimumHeight(214);
     chart_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     for (int group = 0; group < 2; ++group) {
@@ -285,6 +337,10 @@ VadEditor::VadEditor(QWidget *parent, bool enlarged) : QWidget(parent)
             edit->setRange(i == 2 ? 0 : i == 4 ? .01 : 10, i == 2 ? 1 : i == 4 ? 20 : 20000);
             edit->setSingleStep(i == 2 || i == 4 ? .01 : 10);
             edit->setKeyboardTracking(false);
+            // Native spin-box hints include padding and arrow space even without buttons.
+            // Keep the editor shrinkable so the parent can switch to stacked labels.
+            edit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            edit->setMinimumWidth(64);
             edit->setFixedHeight(28);
             edit->setFont(uiFont(13, true));
             edit->setSuffix(i == 2 ? "" : i == 4 ? " s" : " ms");
@@ -352,6 +408,8 @@ void VadEditor::resizeEvent(QResizeEvent *e)
 {
     QWidget::resizeEvent(e);
     findChild<QLabel *>("vadTitle")->setText(width() >= 540 ? "FireRedVAD 后处理" : "FireRedVAD");
+    if (legend_)
+        legend_->setVisible(width() >= 730);
     for (auto *row : titles_)
         row->setDirection(width() < 540 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
     refresh();
@@ -429,6 +487,7 @@ void VadEditor::refresh()
     chart_->update();
     auto err = VadPostProcessing::validate(parameters());
     play_->setEnabled(err.isEmpty());
+    chart_->setAccessibleDescription(QString("3 秒模拟，保留 %1 段").arg(chart_->preview.segments.size()));
     const auto count = chart_->preview.segments.size();
     QString s = QString("模拟 3 秒 · 保留 %1 段").arg(count);
     if (!custom_->isEnabled())
@@ -464,6 +523,7 @@ void VadEditor::enlarge()
     large->setAvailable(custom_->isEnabled());
     large->custom_->setProperty("dark", colors(this).background.lightness() < 128);
     scroll->setWidget(large);
+    layout->setContentsMargins(24, 18, 24, 12);
     layout->addWidget(scroll);
     auto *back = flatButton("返回设置");
     layout->addWidget(back, 0, Qt::AlignRight);
@@ -475,6 +535,7 @@ void VadEditor::enlarge()
     connect(large, &VadEditor::customChanged, this, [this, large](bool on) {
         custom_->setChecked(on);
         large->setEditing(editing_);
+        large->setAvailable(custom_->isEnabled());
     });
     d.resize(QSize(1120, 752).boundedTo(screen()->availableSize() - QSize(24, 64)));
     d.exec();
