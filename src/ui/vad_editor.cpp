@@ -1,8 +1,8 @@
 #include "vad_editor.h"
 #include "theme.h"
 #include "widgets.h"
+#include "framed_dialog.h"
 #include <QBoxLayout>
-#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QMouseEvent>
 #include <QPainter>
@@ -507,13 +507,9 @@ void VadEditor::refresh()
 void VadEditor::enlarge()
 {
     stop();
-    QDialog d(this);
+    FramedDialog d(this, "放大调参 · 断句与降噪");
     d.setObjectName("vadZoomDialog");
-    d.setProperty("theme", window()->property("theme"));
-    d.setWindowTitle("放大调参 · 断句与降噪");
-    d.setPalette(palette());
-    d.setAutoFillBackground(true);
-    auto *layout = new QVBoxLayout(&d);
+    auto *layout = d.bodyLayout();
     auto *scroll = new QScrollArea;
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
@@ -523,7 +519,7 @@ void VadEditor::enlarge()
     large->setAvailable(custom_->isEnabled());
     large->custom_->setProperty("dark", colors(this).background.lightness() < 128);
     scroll->setWidget(large);
-    layout->setContentsMargins(24, 18, 24, 12);
+    layout->setContentsMargins(24, 0, 24, 12);
     layout->addWidget(scroll);
     auto *back = flatButton("返回设置");
     layout->addWidget(back, 0, Qt::AlignRight);

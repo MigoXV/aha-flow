@@ -1,7 +1,7 @@
 #include "adapter_panel.h"
 #include "theme.h"
 #include "widgets.h"
-#include <QDialog>
+#include "framed_dialog.h"
 #include <algorithm>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -363,28 +363,28 @@ void AdapterPanel::refreshCards()
 }
 void AdapterPanel::details(const Adapter &item)
 {
-    QDialog d(this);
+    FramedDialog d(this, "软提示词详情");
     d.setObjectName("adapterDialog");
-    d.setWindowTitle("软提示词详情");
-    auto *layout = new QVBoxLayout(&d);
+    auto *layout = d.bodyLayout();
     auto *text = new QPlainTextEdit;
+    text->setObjectName("adapterDetailsText");
     text->setReadOnly(true);
+    text->document()->setDocumentMargin(0);
+    text->setAccessibleName("软提示词详情");
     text->setPlainText(QString("%1\n%2 · %3 tokens\n\n%4\n\n%5")
                            .arg(item.id, item.model, QString::number(item.tokens), item.description, item.details));
     layout->addWidget(text);
-    d.resize(QSize(480, 380).boundedTo(screen()->availableSize()));
+    text->setFocus();
+    d.resize(QSize(520, 420).boundedTo(screen()->availableSize()));
     d.exec();
 }
 void AdapterPanel::edit(const Adapter &item)
 {
     const bool replace = !item.id.isEmpty();
     const QString verb = replace ? "替换" : "新增";
-    QDialog d(this);
+    FramedDialog d(this, verb + "共享引擎中的软提示词");
     d.setObjectName("adapterDialog");
-    d.setWindowTitle(verb + "软提示词");
-    auto *layout = new QVBoxLayout(&d);
-    layout->setContentsMargins(24, 18, 24, 18);
-    layout->setSpacing(10);
+    auto *layout = d.bodyLayout();
     auto *id = new QLineEdit(item.id);
     id->setReadOnly(replace);
     id->setPlaceholderText("标识，例如 names");
@@ -398,9 +398,6 @@ void AdapterPanel::edit(const Adapter &item)
     details->setTabChangesFocus(true);
     details->setObjectName("adapterDetails");
     auto *picker = new WeightPicker(&d);
-    auto *heading = new QLabel(verb + "共享引擎中的软提示词");
-    heading->setFont(uiFont(18, true));
-    layout->addWidget(heading);
     for (auto *edit : {id, desc}) {
         edit->setAccessibleName(edit->placeholderText());
         edit->setFixedHeight(40);
@@ -452,6 +449,7 @@ void AdapterPanel::edit(const Adapter &item)
         client_.request(engine_, replace ? AdapterClient::Replace : AdapterClient::Create, id->text(), upload);
         sync();
     });
+    (replace ? desc : id)->setFocus();
     d.resize(QSize(480, 460).boundedTo(screen()->availableSize()));
     d.exec();
 }

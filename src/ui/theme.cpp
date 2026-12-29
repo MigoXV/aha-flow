@@ -141,7 +141,7 @@ QString themeStyleSheet(bool dark)
     const auto &t = theme(dark);
     QString css = QStringLiteral(R"(
         QWidget { color: @text; background: transparent; }
-        QDialog#vadZoomDialog, QDialog#adapterDialog, QMessageBox { background: @bg; }
+        QMessageBox { background: @bg; }
         QFrame#shell, QFrame#settingsShell {
             background: @bg; border: 1px solid @border; border-radius: 8px;
         }
@@ -215,6 +215,12 @@ QString themeStyleSheet(bool dark)
         }
         QStackedWidget#settingsPages QComboBox QLineEdit { border: none; padding: 0; }
         QStackedWidget#settingsPages QPlainTextEdit { background: transparent; padding: 10px; border-radius: 6px; }
+        QDialog QPlainTextEdit#adapterDetailsText, QDialog QPlainTextEdit#sessionDetails {
+            border: none; padding: 0; background: transparent;
+        }
+        QPlainTextEdit#adapterDetailsText QScrollBar:vertical, QPlainTextEdit#sessionDetails QScrollBar:vertical {
+            width: 14px; margin-left: 8px;
+        }
         QComboBox#pagePicker { border-radius: 6px; }
         QDialog#settingsDialog QPushButton#navItem {
             background: transparent; text-align: left; padding-left: 14px;

@@ -1,8 +1,7 @@
 #pragma once
 
 #include "core/settings.h"
-#include <QDialog>
-#include <optional>
+#include "ui/framed_dialog.h"
 
 class QBoxLayout;
 class QCheckBox;
@@ -28,7 +27,7 @@ struct SettingsControls {
     QToolButton *browse;
 };
 
-class SettingsWindow final : public QDialog
+class SettingsWindow final : public FramedDialog
 {
     Q_OBJECT
   public:
@@ -60,18 +59,10 @@ class SettingsWindow final : public QDialog
     bool eventFilter(QObject *object, QEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
-    void changeEvent(QEvent *event) override;
-    void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
   private:
     void buildShell();
-    void updateFrame();
-    void toggleMaximized();
-    QWidget *shell_, *titleBar_;
-    std::optional<QPoint> dragStart_;
-    QToolButton *maximize_;
-    QList<QWidget *> grips_;
     void buildEngine(const AppSettings &settings);
     void buildRecognition(const EngineConfig &engine);
     void buildPreferences(const AppSettings &settings);

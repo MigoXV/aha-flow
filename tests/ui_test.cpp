@@ -23,6 +23,7 @@
 #include <QPainter>
 #include <QProgressBar>
 #include <QRawFont>
+#include <QScopeGuard>
 #include <QScrollBar>
 #include <QScrollArea>
 #include <QScreen>
@@ -64,7 +65,6 @@ class UiTest final : public QObject
     void settingsWindowFrame()
     {
         aha::SettingsWindow dialog(aha::AppSettings{});
-        QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
         dialog.show();
         auto *bar = dialog.findChild<QWidget *>("settingsTitleBar");
         auto *maximize = dialog.findChild<QToolButton *>("settingsMaximize");
@@ -73,17 +73,7 @@ class UiTest final : public QObject
         QVERIFY(bar && maximize && minimize && close);
         for (bool dark : {true, false}) {
             dialog.applyTheme(dark ? "abyssus" : "vallum");
-            const auto image = dialog.grab().toImage();
-            for (auto point : {image.rect().topLeft(), image.rect().topRight(), image.rect().bottomLeft(),
-                               image.rect().bottomRight()})
-                QCOMPARE(image.pixelColor(point).alpha(), 0);
-            const int x = image.width() / 2;
-            const auto dpr = image.devicePixelRatio();
-            const auto shadow = image.pixelColor(x, qRound(5 * dpr));
-            QVERIFY(shadow.alpha() > 0 && shadow.alpha() < 50);
-            QCOMPARE(shadow.lightness() > 128, dark);
-            QCOMPARE(image.pixelColor(x, qRound(7 * dpr)), aha::theme(dark).border);
-            QCOMPARE(image.pixelColor(x, qRound(11 * dpr)), aha::theme(dark).background);
+            verifyWindowFrame(dialog, dark);
         }
         const auto corner = Qt::BottomEdge | Qt::RightEdge;
         auto *grip = dialog.childAt(dialog.rect().bottomRight());
@@ -370,6 +360,7 @@ class UiTest final : public QObject
             QTimer::singleShot(0, [dir, name] {
                 auto *zoom = QApplication::activeModalWidget();
                 QVERIFY(zoom);
+                QVERIFY(zoom->windowFlags().testFlag(Qt::FramelessWindowHint));
                 auto *slider = zoom->findChild<QSlider *>("vad/min_silence_frame");
                 QCOMPARE(slider->value(), 40);
                 slider->setValue(30);
@@ -781,6 +772,7 @@ class UiTest final : public QObject
         QVERIFY(help->text().contains("未找到"));
         dialog->findChild<QPushButton *>("inspectSession")->click();
         auto *details = dialog->findChild<QPlainTextEdit *>("sessionDetails");
+        QVERIFY(details->window()->windowFlags().testFlag(Qt::FramelessWindowHint));
         QVERIFY(details->toPlainText().contains("keep-active"));
         QVERIFY(details->toPlainText().contains("Unknown soft prompt"));
         QVERIFY(!details->toPlainText().contains("secret-key"));
@@ -830,7 +822,17 @@ class UiTest final : public QObject
                                     {"config", QJsonObject{{"num_virtual_tokens", tokens}}}});
         };
         add("names", "人名识别增强", "改善中文人名、同音姓名和生僻字的识别。", 64);
-        add("h60-p064", "深度学习术语", "适用于技术分享、课程录音和学术讨论。", 64);
+        add("h60-p064", "深度学习术语",
+            "用于音频机器学习、语音转写及相关工程术语的识别。适用于技术分享、课程录音和学术讨论。\n\n"
+            "音频与信号处理\n"
+            "音频采样、特征提取、语音识别、声学模型、语音合成、语音活动检测、断句、降噪、分帧、采样率、"
+            "声道、混响、回声消除、端点检测、信噪比、频谱图、滤波器、傅里叶变换。\n\n"
+            "模型训练与部署\n"
+            "预训练、微调、推理、编码器、解码器、注意力机制、梯度下降、模型蒸馏、量化、学习率、"
+            "批处理、损失函数、超参数、数据增强、评测集、训练集、验证集、词错误率、字错误率。\n\n"
+            "常用工具\n"
+            "NumPy、SciPy、PyTorch、ONNX、LoRA、VAD、ASR、CUDA、TensorRT、FFmpeg、GStreamer。",
+            64);
         add("medical", "医学专业术语", "识别常见疾病名称、药品名和医学缩写。", 128);
         connect(&server, &QTcpServer::newConnection, this, [&] {
             auto *socket = server.nextPendingConnection();
@@ -882,6 +884,38 @@ class UiTest final : public QObject
         auto dir = qEnvironmentVariable("AHA_FLOW_SCREENSHOT_DIR");
         for (auto theme : {"vallum", "abyssus"}) {
             dialog->applyTheme(theme);
+            dialog->resize(1040, 720);
+            QTRY_COMPARE(cards().size(), 3);
+            QTimer::singleShot(20, [theme, dir] {
+                auto *details = QApplication::activeModalWidget();
+                QVERIFY(details);
+                const auto cleanup = qScopeGuard([details] { details->close(); });
+                QCOMPARE(details->windowTitle(), QString("软提示词详情"));
+                const bool dark = QString(theme) == "abyssus";
+                verifyWindowFrame(*details, dark);
+                auto *text = details->findChild<QPlainTextEdit *>("adapterDetailsText");
+                QVERIFY(text && text->isReadOnly());
+                QVERIFY(text->toPlainText().startsWith("h60-p064"));
+                QCOMPARE(text->frameWidth(), 0);
+                auto *close = details->findChild<QToolButton *>("dialogClose");
+                QVERIFY(close && close->isVisible());
+                if (!dir.isEmpty())
+                    captureDesktop(details, dir + QString("/details-%1.png").arg(theme));
+                // Smaller fonts can fit the entire example in the initial window.
+                details->resize(details->width(), 220);
+                QTRY_VERIFY(text->verticalScrollBar()->maximum() > 0);
+                QTest::keyClick(text, Qt::Key_PageDown);
+                QVERIFY(text->verticalScrollBar()->value() > 0);
+                text->selectAll();
+                QVERIFY(text->textCursor().hasSelection());
+                if (dark)
+                    close->click();
+                else
+                    QTest::keyClick(details, Qt::Key_Escape);
+                QVERIFY(!details->isVisible());
+            });
+            cards()[1]->findChild<QToolButton *>("adapterInfo")->click();
+            QVERIFY(dialog->isVisible());
             for (int w : {1040, 420}) {
                 dialog->resize(w, 720);
                 QTest::qWait(30);
@@ -902,12 +936,13 @@ class UiTest final : public QObject
         QTimer::singleShot(0, [dir] {
             auto *editor = QApplication::activeModalWidget();
             QVERIFY(editor);
+            const auto cleanup = qScopeGuard([editor] { editor->close(); });
+            QVERIFY(editor->windowFlags().testFlag(Qt::FramelessWindowHint));
             auto *id = editor->findChild<QLineEdit *>("adapterId");
             QVERIFY(id->isReadOnly());
             QCOMPARE(id->text(), "names");
             if (!dir.isEmpty())
-                editor->grab().save(dir + "/adapter-replace.png");
-            editor->close();
+                captureDesktop(editor, dir + "/adapter-replace.png");
         });
         cards()[0]->findChild<QToolButton *>("adapterReplace")->click();
         auto unload = [&](bool confirm) {
@@ -1520,9 +1555,30 @@ class UiTest final : public QObject
     }
 
   private:
+    static void verifyWindowFrame(QWidget &dialog, bool dark)
+    {
+        QVERIFY(dialog.windowFlags().testFlag(Qt::FramelessWindowHint));
+        QVERIFY(dialog.testAttribute(Qt::WA_TranslucentBackground));
+        if (QApplication::platformName() == "xcb")
+            QTRY_COMPARE(dialog.windowHandle()->frameMargins(), QMargins());
+        const auto image = dialog.grab().toImage();
+        for (auto point : {image.rect().topLeft(), image.rect().topRight(), image.rect().bottomLeft(),
+                           image.rect().bottomRight()})
+            QCOMPARE(image.pixelColor(point).alpha(), 0);
+        const int x = image.width() / 2;
+        const auto dpr = image.devicePixelRatio();
+        const auto shadow = image.pixelColor(x, qRound(5 * dpr));
+        QVERIFY(shadow.alpha() > 0 && shadow.alpha() < 50);
+        QCOMPARE(shadow.lightness() > 128, dark);
+        QCOMPARE(image.pixelColor(x, qRound(7 * dpr)), aha::theme(dark).border);
+        QCOMPARE(image.pixelColor(x, qRound(11 * dpr)), aha::theme(dark).background);
+    }
+
     static void captureDesktop(QWidget *window, const QString &path)
     {
-        QPixmap canvas(window->size() + QSize(42, 42));
+        const auto dpr = window->devicePixelRatioF();
+        QPixmap canvas((window->size() + QSize(42, 42)) * dpr);
+        canvas.setDevicePixelRatio(dpr);
         canvas.fill(window->property("theme") == "abyssus" ? QColor("#282F35") : QColor("#F1F0EB"));
         QPainter p(&canvas);
         p.drawPixmap(21, 21, window->grab());

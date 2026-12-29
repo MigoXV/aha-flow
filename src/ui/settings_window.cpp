@@ -6,7 +6,6 @@
 #include "network/realtime_client.h"
 #include "ui/widgets.h"
 
-#include <QApplication>
 #include <QButtonGroup>
 #include <QCoreApplication>
 #include <QCheckBox>
@@ -18,7 +17,6 @@
 #include <QHideEvent>
 #include <QScrollArea>
 #include <QPainter>
-#include <QMouseEvent>
 #include <QSvgRenderer>
 #include <QScreen>
 #include <QShowEvent>
@@ -36,43 +34,6 @@ namespace aha
 {
 namespace
 {
-class WindowButton final : public QToolButton
-{
-  public:
-    enum Action { Minimize, Maximize, Close };
-    WindowButton(Action action, const QString &name, const QString &description) : action_(action)
-    {
-        setObjectName(name);
-        setAccessibleName(description);
-        setToolTip(description);
-        setFixedSize(40, 32);
-        setFocusPolicy(Qt::TabFocus);
-    }
-
-  protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        QToolButton::paintEvent(event);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.translate(width() / 2., height() / 2.);
-        painter.setPen(QPen(palette().buttonText().color(), 1.35, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        if (action_ == Minimize)
-            painter.drawLine(-5, 0, 5, 0);
-        else if (action_ == Close) {
-            painter.drawLine(-5, -5, 5, 5);
-            painter.drawLine(5, -5, -5, 5);
-        } else if (window()->isMaximized()) {
-            painter.drawRect(-6, -3, 9, 9);
-            painter.drawPolyline(QPolygon({{-3, -3}, {-3, -6}, {6, -6}, {6, 3}, {3, 3}}));
-        } else
-            painter.drawRect(-5, -5, 10, 10);
-    }
-
-  private:
-    Action action_;
-};
-
 QLabel *label(const QString &text, QWidget *parent, bool caption = false)
 {
     auto *l = new QLabel(text, parent);
@@ -212,29 +173,14 @@ QVBoxLayout *body(QStackedWidget *pages, Page page)
 } // namespace
 
 SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
-    : QDialog(parent, Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
-                          Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint),
-      realtimeDraft_(settings.engine.realtimeDraft)
+    : FramedDialog(parent, "aha-flow 设置", Qt::Window), realtimeDraft_(settings.engine.realtimeDraft)
 {
     setObjectName("settingsDialog");
-    setWindowTitle(QStringLiteral("aha-flow 设置"));
-    setAttribute(Qt::WA_QuitOnClose, false);
-    setAttribute(Qt::WA_TranslucentBackground);
-    setFont(uiFont());
     buildShell();
     buildEngine(settings);
     buildRecognition(settings.engine);
     appliedAudio_ = audioFields(realtimeDraft_);
     buildPreferences(settings);
-    for (Qt::Edges edges :
-         QList<Qt::Edges>{Qt::LeftEdge, Qt::RightEdge, Qt::TopEdge, Qt::BottomEdge, Qt::TopEdge | Qt::LeftEdge,
-                          Qt::TopEdge | Qt::RightEdge, Qt::BottomEdge | Qt::LeftEdge, Qt::BottomEdge | Qt::RightEdge}) {
-        auto *grip = new QWidget(this);
-        grip->setProperty("resizeEdge", int(edges));
-        grip->installEventFilter(this);
-        grips_.append(grip);
-    }
-    updateFrame();
     connect(this, &SettingsWindow::realtimeChanged, this, &SettingsWindow::resetVerification);
     connect(controls_.models, &QComboBox::currentTextChanged, this, &SettingsWindow::resetVerification);
     connect(controls_.address, &QComboBox::editTextChanged, this, &SettingsWindow::resetVerification);
@@ -251,17 +197,6 @@ SettingsWindow::SettingsWindow(const AppSettings &settings, QWidget *parent)
 
 void SettingsWindow::buildShell()
 {
-    auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(7, 7, 7, 7);
-    root->setSizeConstraint(QLayout::SetNoConstraint);
-    shell_ = new QFrame(this);
-    shell_->setObjectName("settingsShell");
-    root->addWidget(shell_);
-    auto *outer = new QHBoxLayout(shell_);
-    // fitToContents sets the screen-aware minimum. The desktop rail is hidden on narrow screens.
-    outer->setSizeConstraint(QLayout::SetNoConstraint);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(0);
     auto *rail = new QScrollArea;
     rail->setObjectName("rail");
     rail->setFixedWidth(232);
@@ -269,7 +204,7 @@ void SettingsWindow::buildShell()
     rail->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     rail->setFrameShape(QFrame::NoFrame);
     sidebar_ = rail;
-    outer->addWidget(rail);
+    insertSidebar(rail);
     auto *menu = new QWidget;
     auto *nav = new QVBoxLayout(menu);
     nav->setContentsMargins(16, 32, 16, 24);
@@ -295,28 +230,7 @@ void SettingsWindow::buildShell()
     const QStringList titles{"识别引擎",   "转写选项", "软提示词", "提示词与关键词",
                              "断句与降噪", "文本纠错", "录音缓存", "外观"};
     auto *buttons = new QButtonGroup(this);
-    auto *main = new QVBoxLayout;
-    main->setSpacing(0);
-    outer->addLayout(main, 1);
-    titleBar_ = new QWidget;
-    titleBar_->setObjectName("settingsTitleBar");
-    titleBar_->setFixedHeight(36);
-    titleBar_->installEventFilter(this);
-    auto *bar = new QHBoxLayout(titleBar_);
-    bar->setContentsMargins(0, 4, 4, 0);
-    bar->setSpacing(0);
-    bar->addStretch();
-    auto *minimize = new WindowButton(WindowButton::Minimize, "settingsMinimize", "最小化");
-    maximize_ = new WindowButton(WindowButton::Maximize, "settingsMaximize", "最大化");
-    auto *closeButton = new WindowButton(WindowButton::Close, "settingsClose", "关闭设置");
-    bar->addWidget(minimize);
-    bar->addWidget(maximize_);
-    bar->addWidget(closeButton);
-    main->addWidget(titleBar_);
-    connect(minimize, &QToolButton::clicked, this, &QWidget::showMinimized);
-    connect(maximize_, &QToolButton::clicked, this, &SettingsWindow::toggleMaximized);
-    connect(closeButton, &QToolButton::clicked, this, &QWidget::close);
-
+    auto *main = bodyLayout();
     header_ = new QWidget;
     auto *heading = new QHBoxLayout(header_);
     heading->setSpacing(8);
@@ -435,9 +349,7 @@ void SettingsWindow::buildShell()
         updateLayout();
     });
     QWidget::setTabOrder(buttons->button(Appearance), pagePicker_);
-    QWidget::setTabOrder(done, minimize);
-    QWidget::setTabOrder(minimize, maximize_);
-    QWidget::setTabOrder(maximize_, closeButton);
+    setTitleBarTabOrder(done);
 }
 
 void SettingsWindow::buildEngine(const AppSettings &settings)
@@ -1141,13 +1053,13 @@ void SettingsWindow::finishVerification(const QString &error)
 
 void SettingsWindow::showConfiguration()
 {
-    auto *dialog = new QDialog(this);
+    auto *dialog = new FramedDialog(this, "会话配置");
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle("会话配置");
     dialog->resize(QSize(720, 540).boundedTo(screen()->availableSize()));
-    auto *layout = new QVBoxLayout(dialog);
+    auto *layout = dialog->bodyLayout();
     auto *text = new QPlainTextEdit(dialog);
     text->setReadOnly(true);
+    text->document()->setDocumentMargin(0);
     text->setAccessibleName("请求与服务端有效配置");
     const auto describe = [](const QJsonObject &obj) {
         return obj.isEmpty() ? QStringLiteral("暂无数据") : QString::fromUtf8(QJsonDocument(obj).toJson());
@@ -1159,6 +1071,7 @@ void SettingsWindow::showConfiguration()
                       .arg(describe(checkRequest_), describe(checkResponse_), checkError_);
     details += QString("最近一次识别请求\n%1\n服务端有效配置\n%2").arg(describe(requested_), describe(effective_));
     text->setPlainText(details);
+    text->setFocus();
     layout->addWidget(text);
     dialog->open();
 }
@@ -1307,60 +1220,9 @@ void SettingsWindow::hideEvent(QHideEvent *event)
     emit windowHidden(normalGeometry().isValid() ? normalGeometry().size() : size(), pages_->currentIndex());
 }
 
-void SettingsWindow::toggleMaximized()
-{
-    setWindowState(windowState() ^ Qt::WindowMaximized);
-}
-
-void SettingsWindow::updateFrame()
-{
-    const QString description = isMaximized() ? "还原" : "最大化";
-    maximize_->setAccessibleName(description);
-    maximize_->setToolTip(description);
-    maximize_->update();
-    // Keep transparent resize targets above the frame and its contents.
-    constexpr int edge = 10, corner = 15;
-    for (auto *grip : grips_) {
-        grip->setVisible(!isMaximized());
-        const Qt::Edges edges(grip->property("resizeEdge").toInt());
-        const bool left = edges.testFlag(Qt::LeftEdge), top = edges.testFlag(Qt::TopEdge);
-        const bool side = left || edges.testFlag(Qt::RightEdge);
-        const bool end = top || edges.testFlag(Qt::BottomEdge);
-        if (side && end) {
-            grip->setCursor(left == top ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
-            grip->setGeometry(left ? 0 : width() - corner, top ? 0 : height() - corner, corner, corner);
-        } else if (side) {
-            grip->setCursor(Qt::SizeHorCursor);
-            grip->setGeometry(left ? 0 : width() - edge, corner, edge, height() - 2 * corner);
-        } else {
-            grip->setCursor(Qt::SizeVerCursor);
-            grip->setGeometry(corner, top ? 0 : height() - edge, width() - 2 * corner, edge);
-        }
-    }
-}
-
-void SettingsWindow::changeEvent(QEvent *event)
-{
-    QDialog::changeEvent(event);
-    if (event->type() == QEvent::WindowStateChange) {
-        const int inset = isMaximized() ? 0 : 7;
-        layout()->setContentsMargins(inset, inset, inset, inset);
-        layout()->activate();
-        shell_->setStyleSheet(isMaximized() ? QStringLiteral("QFrame#settingsShell { border: 0; border-radius: 0; }")
-                                            : QString());
-        updateFrame();
-    }
-}
-
-void SettingsWindow::paintEvent(QPaintEvent *event)
-{
-    QDialog::paintEvent(event);
-    paintWindowShadow(this);
-}
 void SettingsWindow::resizeEvent(QResizeEvent *event)
 {
-    QDialog::resizeEvent(event);
-    updateFrame();
+    FramedDialog::resizeEvent(event);
     updateLayout();
 }
 void SettingsWindow::applyTheme(const QString &name)
@@ -1394,37 +1256,11 @@ void SettingsWindow::applyTheme(const QString &name)
 
 bool SettingsWindow::eventFilter(QObject *object, QEvent *event)
 {
-    if (event->type() == QEvent::MouseButtonDblClick && object == titleBar_ &&
-        static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
-        toggleMaximized();
-        return true;
-    }
-    if (object == titleBar_ && event->type() == QEvent::MouseButtonRelease)
-        dragStart_.reset();
-    if (dragStart_ && object == titleBar_ && event->type() == QEvent::MouseMove && windowHandle()) {
-        const auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->buttons().testFlag(Qt::LeftButton) &&
-            (mouse->position().toPoint() - *dragStart_).manhattanLength() >= QApplication::startDragDistance()) {
-            dragStart_.reset();
-            return windowHandle()->startSystemMove();
-        }
-    }
-    if (event->type() == QEvent::MouseButtonPress && windowHandle() &&
-        static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
-        if (object == titleBar_) {
-            // Starting a native drag on press can swallow the second click on X11.
-            dragStart_ = static_cast<QMouseEvent *>(event)->position().toPoint();
-            return true;
-        }
-        const auto edge = object->property("resizeEdge");
-        if (edge.isValid() && !isMaximized())
-            return windowHandle()->startSystemResize(Qt::Edges(edge.toInt()));
-    }
     if (event->type() == QEvent::Wheel && qobject_cast<QSlider *>(object) &&
         !static_cast<QWidget *>(object)->hasFocus()) {
         event->ignore();
         return true;
     }
-    return QDialog::eventFilter(object, event);
+    return FramedDialog::eventFilter(object, event);
 }
 } // namespace aha
